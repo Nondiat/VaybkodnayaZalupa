@@ -1,0 +1,11 @@
+id: ROFLquotecreate
+name: ROFL giga quote
+description: цитаты из сообщений с нативным рендером, выбором кадра, стикерами и рофлами
+author: "@itskotovski & @JasonVurhyz & @Nondiat & 4 hydrogen & HuiZnayet"
+version: "3.2.0"
+icon: kskfhhe_by_fStikBot/25
+min_version: "12.2.10"
+app_version: ">=12.2.10"
+category:
+  - tools
+  - customization
