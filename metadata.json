@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "ExteraGram RGC Plugin Workspace",
+  "description": "Optimized exteraGram RGC quote plugin, reference SDK/docs, and equivalence test suite.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
