@@ -70,8 +70,8 @@ from ui.settings import Custom, Divider, Header, Input, Selector, SimpleSettingF
 __id__ = "ROFLquotecreate"
 __name__ = "ROFL giga quote"
 __description__ = "цитаты из сообщений с нативным рендером и рофлами (форк на фулл вайбкоде)"
-__author__ = "@itskotovski & @JasonVurhyz & @Nondiat & 4 hydrogen & HuiZnayet"
-__version__ = "3.2.0"
+__author__ = "@itskotovski & @JasonVurhyz & @Nondiat & 4 Neon & 4 hydrogen"
+__version__ = "4.0"
 __min_version__ = "12.2.10"
 __icon__ = "kskfhhe_by_fStikBot/25"
 STICKER_SIDE = 512
@@ -206,7 +206,7 @@ AnimSlot = namedtuple(
     "bounds erase_bounds media_path src_rect circle radius bg shape is_media slot_key fit_mode overlay_bmp",
     defaults=(False, None, "fill", None),
 )
-AnimPlan = namedtuple("AnimPlan", "base_bmp slots count opt bg_fallback")
+AnimPlan = namedtuple("AnimPlan", "base_bmp slots count opt bg_fallback eff_scale", defaults=(None,))
 MediaInfo = namedtuple("MediaInfo", "path kind width height rotation duration_ms fps preview_bmp")
 Piece = namedtuple("Piece", "bmp left right height inset geoms anim_slots")
 Shot = namedtuple("Shot", "bmp left right height inset x row decor bg masks geoms anim_slots")

@@ -97,11 +97,16 @@ class Renderer:
         if not pieces: return None, None
         count = len(pieces); final, _, slots = self.compose(pieces, wallpaper_bmp, collect_anim=True)
         if not slots: return None, self.finalize(final, count)
-        opt = self.opt; factor = 1.0 if opt.sticker else opt.scale
-        if factor != 1.0: final = swap(final, rescale(final, factor)); slots = scale_anim_slots(slots, factor)
+        opt = self.opt; factor = 1.0 if opt.sticker else opt.scale; eff_scale = 1.0
+        if factor != 1.0:
+            old_w, old_h = max(1, final.getWidth()), max(1, final.getHeight())
+            final = swap(final, rescale(final, factor))
+            sx = final.getWidth() / float(old_w); sy = final.getHeight() / float(old_h)
+            eff_scale = min(sx, sy)
+            if sx != 1.0 or sy != 1.0: slots = scale_anim_slots(slots, sx, sy)
         bg_fallback = safe(lambda: tcolor(Theme.key_chat_wallpaper, self.provider))
         if bg_fallback is None: bg_fallback = Color.rgb(0x18, 0x22, 0x2D)
-        return AnimPlan(final, tuple(slots), count, opt, bg_fallback), None
+        return AnimPlan(final, tuple(slots), count, opt, bg_fallback, eff_scale), None
     def render_bitmap_from_plan(self, plan, t_ms=0, frame_map=None):
         return render_plan_bitmap_at(plan, self.chat, t_ms=t_ms, frame_map=frame_map)
     def render_bitmap(self, wallpaper_bmp):
@@ -359,7 +364,8 @@ class Renderer:
             if pos is not None and (not cell.isAvatarVisible or not (pos.flags & MessageObject.POSITION_FLAG_BOTTOM)): avatar_slot = False
         draw_avatar = cell.isAvatarVisible and avatar_slot; avatar_size = dp(42); avatar_y = h - avatar_size - dp(4)
         inset = -avatar_y if draw_avatar and not hide_av and avatar_y < 0 else 0
-        red = self.redactions if not self.collect else None; defer_anim_media = None; defer_is_sticker = False; hide_photo_rec = None
+        red = self.redactions if not self.collect else None; defer_anim_media = None; defer_is_sticker = False
+        hide_photo_rec = None; hide_photo_alpha = 1.0
         if self.defer_anim and not opt.hide_media and (red is None or mkey not in red.hidden_msgs):
             m_path = msg_anim_media_path(msg, self.chat.getCurrentAccount())
             if m_path:
@@ -373,7 +379,10 @@ class Renderer:
                         defer_anim_media = m_path; defer_is_sticker = is_st
                         ph_rec = safe(cell.getPhotoImage)
                         if ph_rec is not None and safe(ph_rec.hasImageSet, False):
-                            hide_photo_rec = ph_rec; safe(lambda: ph_rec.setVisible(False, False))
+                            hide_photo_rec = ph_rec
+                            hide_photo_alpha = float(safe(ph_rec.getAlpha, 1.0) or 1.0)
+                            safe(lambda: ph_rec.setVisible(False, False))
+                            safe(lambda: ph_rec.setAlpha(0.0))
         bmp_w = max(1, width - int(entry.x)) if pos is not None else w; bmp = new_bitmap(bmp_w, h + inset); canvas = Canvas(bmp)
         try:
             if pos is None and safe(cell.drawBackgroundInParent, False):
@@ -382,7 +391,9 @@ class Renderer:
             draw_shifted(canvas, inset, lambda: cell.draw(canvas))
             if pos is not None: draw_shifted(canvas, inset + cell.getPaddingTop(), lambda: self.group_extras(canvas, cell, pos))
         finally:
-            if hide_photo_rec is not None: safe(lambda: hide_photo_rec.setVisible(True, False))
+            if hide_photo_rec is not None:
+                safe(lambda: hide_photo_rec.setAlpha(float(hide_photo_alpha)))
+                safe(lambda: hide_photo_rec.setVisible(True, False))
         bg = None
         if pos is not None:
             pad_top = cell.getPaddingTop()
@@ -729,10 +740,13 @@ class Renderer:
     def finalize(self, final, count):
         opt = self.opt
         try:
-            factor = 1.0 if opt.sticker else opt.scale
-            if factor != 1.0: final = swap(final, rescale(final, factor))
-            opt.watermark.draw(Canvas(final), final, self.chat, count, factor); jpeg = not opt.sticker and opt.fmt.name == "JPEG"
-            if not jpeg and not opt.sticker and opt.corner > 0: final = swap(final, round_bitmap(final, int(dp(opt.corner) * factor)))
+            factor = 1.0 if opt.sticker else opt.scale; eff = 1.0
+            if factor != 1.0:
+                old_w, old_h = max(1, final.getWidth()), max(1, final.getHeight())
+                final = swap(final, rescale(final, factor))
+                eff = min(final.getWidth() / float(old_w), final.getHeight() / float(old_h))
+            opt.watermark.draw(Canvas(final), final, self.chat, count, eff); jpeg = not opt.sticker and opt.fmt.name == "JPEG"
+            if not jpeg and not opt.sticker and opt.corner > 0: final = swap(final, round_bitmap(final, int(dp(opt.corner) * eff)))
             if jpeg: final = swap(final, flatten(final))
             return final
         except Exception: safe(final.recycle); raise

@@ -1079,7 +1079,10 @@ class CustomDialogBuilder:
                     if m.participant_uid == p.uid: m.out = p.out
                 self.notify_changed()
             elif act == "peer":
-                self.plugin.open_peer_picker(self.account, "Участник из Telegram", lambda obj, _q: self._apply_peer(p, obj), sheet=self.sheet,)
+                self.plugin.open_peer_picker(
+                    self.activity, self.provider, "Участник из Telegram", self.account,
+                    sheet=self.sheet, on_picked=lambda obj, _q: self._apply_peer(p, obj),
+                )
             elif act == "save_db":
                 rec = self.plugin.save_participant_profile(p, profile_id=getattr(p, "profile_id", None)); p.profile_id = rec["id"]
                 if rec.get("avatar_path"): p.avatar_path = rec["avatar_path"]
@@ -1111,8 +1114,8 @@ class CustomDialogBuilder:
                 self._prompt_input("Новый участник", "", "Имя участника...", lambda val: self._add_custom_participant(val),)
             else:
                 self.plugin.open_peer_picker(
-                    self.account, "Добавить участника",
-                    lambda obj, _q: self._add_tg_participant(obj), sheet=self.sheet,
+                    self.activity, self.provider, "Добавить участника", self.account,
+                    sheet=self.sheet, on_picked=lambda obj, _q: self._add_tg_participant(obj),
                 )
         show_choice_dialog(self.activity, self.provider, "Добавить участника", options, chosen)
     def _add_saved_profile(self, rec):

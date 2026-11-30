@@ -351,6 +351,8 @@ def draw_mask(canvas, bmp, bounds, style, ink, circle=False, radius=None, bg=Non
                     path.addCircle((left + right) / 2.0, (top + bottom) / 2.0,
                                    max(1.0, min(right - left, bottom - top) / 2.0), Path.Direction.CW)
                     canvas.clipPath(path)
+                else:
+                    canvas.clipRect(float(left), float(top), float(right), float(bottom))
             iw, ih = float(img.getWidth()), float(img.getHeight())
             s_box, d_box = compute_fit_rects(iw, ih, left, top, right, bottom, fit_mode=fit_mode, src_rect=src_rect)
             src_rf = RectF(s_box[0], s_box[1], s_box[2], s_box[3])

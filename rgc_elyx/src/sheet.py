@@ -98,7 +98,8 @@ class Sheet:
                 for s in slots:
                     if s.media_path not in cursors: cursors[s.media_path] = AnimCursor(s.media_path, max_side=480)
                 copy_paint = Paint(); copy_paint.setXfermode(PorterDuffXfermode(PorterDuff.Mode.SRC))
-                wm_scale = (pw / float(max(1, bw))) * (1.0 if opt.sticker else opt.scale)
+                base_eff = getattr(plan, "eff_scale", None)
+                wm_scale = (pw / float(max(1, bw))) * (base_eff if base_eff is not None else (1.0 if opt.sticker else opt.scale))
                 corner_px = int(dp(opt.corner) * wm_scale) if (not opt.sticker and opt.corner > 0 and opt.fmt.name != "JPEG") else 0
                 idx = 0; t0 = time.monotonic()
                 while not stop_ev.is_set() and self.sheet is not None and self.anim_gen == token:

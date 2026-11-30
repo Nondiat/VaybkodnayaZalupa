@@ -1,9 +1,9 @@
-from src.env import (action_mode, call_private, deferred, ACTION_QUOTE_ID, ANON_STYLES, AUTO_MASK_MODES, AUTO_MASK_SOURCES, AUTO_MASK_WEB_MEDIA, AUTO_MASK_WEB_MODES, AUTO_WEB_PRESETS, Activity, AlertDialogBuilder, AndroidUtilities, ApplicationLoader, BG_SWATCHES, BUTTON_TAG, BasePlugin, Bitmap, BitmapFactory, BlurredRoundButton, Boolean, Build, Bulletin, BulletinHelper, Bundle, CUSTOM_AVATAR_REQUEST, CUSTOM_FILE_REQUEST, CUSTOM_MEDIA_REQUEST, CUSTOM_ROUND_REQUEST, CUSTOM_STICKER_REQUEST, Canvas, ChatActionCell, ChatActivity, ChatAttachAlertClass, ChatAttachAlertViewDelegate, ChatMessageCell, CheckBoxBase, ClipData, Color, ColorPickerBottomSheet, Context, CubicBezierInterpolator, Custom, DecelerateInterpolator, DialogsActivity, Divider, EFFECT_PARAMS, EditTextBoldCursor, File, FileOutputStream, Float, FrameLayout, GALLERY_REQUEST, GalleryObserverExternal, GalleryObserverInternal, GradientDrawable, Gravity, HashMap, Header, HorizontalScrollView, ImageLoader, ImageView, Input, Integer, Intent, LOGO_LIMIT, LOGO_REQUEST, LaunchActivity, LayoutHelper, LinearLayout, MASK_IMAGE_LIMIT, MASK_IMAGE_MODES, MASK_IMAGE_REQUEST, MASK_SPAN_MODES, MAX_CUSTOM_MEDIA, MISSING, Manifest, MediaController, MediaStore, MenuItemData, MenuItemType, MessageBackgroundDrawable, MessageObject, OnClickListener, PLUGINS_QUEUE, POSITIONS, PackageManager, Paint, PhotoAlbumPickerClass, PhotoAlbumPickerDelegate, PhotoViewer, PorterDuff, PorterDuffColorFilter, R, RENDER_SCALE_LABELS, Runnable, SENDER_SCOPES, SHOT_KEYS, SHOT_REQUEST, SWATCHES, ScaleStateListAnimator, ScreenCaptureCallback, SeekBarView, Selector, SendMessagesHelper, SimpleSettingFactory, Switch, System, SystemClock, TLRPC, TMP_AGE, Text, TextView, Theme, ThreadPoolExecutor, TypedValue, UniversalView, UniversalViewDelegate, Uri, UserConfig, VIDEO_LIMIT, View, _copy_file, _draw_preview_avatar, _draw_preview_bubble, _draw_preview_shell, _extract_msgs_from_holder, _focus_edit_dialog, _java_class, _rm, _sel_msg_key, _to_int, alpha, background, box, dp, encode_bitmap, file_uri, find_class, fit_sticker, get_last_fragment, get_private_field, haptic, icon_res, is_service, jarray, jbyte, jint, json, label, linear, make_document, os, plural, preload, random, rescale, rounded, run_on_queue, run_on_ui_thread, safe, selected_messages, set_private_field, setting_row, suppress, tcolor, threading, time, tmp_dir, to_hex, toast, top_reply, topic_of, traceback, wallpaper, warn, write_webp)
-from src.proxies import (ColorSink, Dismiss, Drawer, Hook, NoPipette, Picked, Saved, ScreenCallback, Slider, attempt, make_album_picker_delegate, make_attach_delegate, make_attach_doc_delegate)
+from src.env import (action_mode, call_private, deferred, ACTION_QUOTE_ID, ANON_STYLES, AUTO_MASK_MODES, AUTO_MASK_SOURCES, AUTO_MASK_WEB_MEDIA, AUTO_MASK_WEB_MODES, AUTO_WEB_PRESETS, Activity, AlertDialogBuilder, AndroidUtilities, ApplicationLoader, BG_SWATCHES, BUTTON_TAG, BasePlugin, Bitmap, BitmapFactory, BlurredRoundButton, Boolean, Build, Bulletin, BulletinHelper, Bundle, CUSTOM_AVATAR_REQUEST, CUSTOM_FILE_REQUEST, CUSTOM_MEDIA_REQUEST, CUSTOM_ROUND_REQUEST, CUSTOM_STICKER_REQUEST, Canvas, ChatActionCell, ChatActivity, ChatAttachAlertClass, ChatAttachAlertViewDelegate, ChatMessageCell, CheckBoxBase, ClipData, Color, ColorPickerBottomSheet, Context, CubicBezierInterpolator, Custom, DecelerateInterpolator, DialogsActivity, Divider, EFFECT_PARAMS, EditTextBoldCursor, File, FileOutputStream, Float, FrameLayout, GALLERY_REQUEST, GalleryObserverExternal, GalleryObserverInternal, GradientDrawable, Gravity, HashMap, Header, HorizontalScrollView, ImageLoader, ImageView, Input, Integer, Intent, LOGO_LIMIT, LOGO_REQUEST, LaunchActivity, LayoutHelper, LinearLayout, MASK_IMAGE_LIMIT, MASK_IMAGE_MODES, MASK_IMAGE_REQUEST, MASK_SPAN_MODES, MAX_CUSTOM_MEDIA, MISSING, Manifest, MediaController, MediaStore, MenuItemData, MenuItemType, MessageBackgroundDrawable, MessageObject, OnClickListener, PLUGINS_QUEUE, POSITIONS, PackageManager, Paint, PhotoAlbumPickerClass, PhotoAlbumPickerDelegate, PhotoViewer, PorterDuff, PorterDuffColorFilter, R, RENDER_SCALE_LABELS, Runnable, SENDER_SCOPES, SHOT_KEYS, SHOT_REQUEST, SWATCHES, ScaleStateListAnimator, ScreenCaptureCallback, ScrollView, SeekBarView, Selector, SendMessagesHelper, SimpleSettingFactory, Switch, System, SystemClock, TLRPC, TMP_AGE, Text, TextView, Theme, ThreadPoolExecutor, TypedValue, UniversalView, UniversalViewDelegate, Uri, UserConfig, VIDEO_LIMIT, View, _avatar_widget_classes, _copy_file, _draw_preview_avatar, _draw_preview_bubble, _draw_preview_shell, _extract_msgs_from_holder, _focus_edit_dialog, _java_class, _rm, _sel_msg_key, _to_int, alpha, avatar_badge, background, box, dp, encode_bitmap, file_uri, find_class, fit_sticker, get_last_fragment, get_private_field, haptic, icon_res, is_service, jarray, jbyte, jint, json, label, linear, make_document, os, plural, preload, pressable, random, rescale, rounded, run_on_queue, run_on_ui_thread, safe, selected_messages, set_private_field, setting_row, suppress, tcolor, threading, time, tmp_dir, to_hex, toast, top_reply, topic_of, traceback, wallpaper, warn, write_webp)
+from src.proxies import (ColorSink, Dismiss, Drawer, Hook, NoPipette, Picked, Saved, ScreenCallback, SimpleTextWatcher, Slider, attempt, make_album_picker_delegate, make_attach_delegate, make_attach_doc_delegate)
 from src.redactions import (_collect_web_image_urls, _download_valid_web_image, has_capture_permission, has_media_permission, visible_messages)
 from src.masks import (SPOILER_CACHE, draw_icon, draw_mask, pad_box, tight_image_box)
 from src.anim import (detect_media_kind, encode_gif_plan, encode_mp4_plan, probe_media, recycle_anim_plan_overlays)
-from src.peers import (cached_peer, parse_peer_query, peer_kind_and_id, peer_subtext, peer_title, resolve_peer_async, store_peer)
+from src.peers import (cached_peer, classify_peer_input, parse_peer_query, peer_kind_and_id, peer_subtext, peer_title, peer_username, resolve_peer_async, search_peers_by_username_async, store_peer)
 from src.custom_media import (CustomChatProxy, CustomParticipant)
 from src.renderer import (Renderer)
 from src.watermark import (Prefs, Stage)
@@ -986,32 +986,154 @@ class QuotePlugin(BasePlugin):
             black = tcolor(Theme.key_windowBackgroundWhiteBlackText, provider)
             gray = tcolor(Theme.key_windowBackgroundWhiteGrayText, provider)
             accent = tcolor(Theme.key_windowBackgroundWhiteBlueText, provider); red_col = tcolor(Theme.key_text_RedRegular, provider)
+            card_bg = alpha(accent, 0.08)
             box_view = linear(ctx, vertical=True, gravity=Gravity.NO_GRAVITY); box_view.setPadding(dp(20), dp(6), dp(20), dp(4))
             if current_sub:
                 cur_lbl = label(ctx, f"Сейчас: {current_sub}", 12.5, accent, bold=True); cur_lbl.setPadding(0, 0, 0, dp(6))
                 box_view.addView(cur_lbl, LayoutHelper.createLinear(-1, -2))
-            hint_lbl = label(ctx, "Введите @username, ссылку t.me/... или Telegram ID\n(для канала можно -100ID или отметить ниже)", 12, gray,)
-            hint_lbl.setPadding(0, 0, 0, dp(8)); box_view.addView(hint_lbl, LayoutHelper.createLinear(-1, -2))
+            hint_lbl = label(ctx, "Введите @username (покажет 5 похожих) или Telegram ID (1 точный профиль)", 12, gray)
+            hint_lbl.setSingleLine(False); hint_lbl.setPadding(0, 0, 0, dp(8)); box_view.addView(hint_lbl, LayoutHelper.createLinear(-1, -2))
             edit = EditTextBoldCursor(ctx); edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16); edit.setTextColor(jint(black))
             edit.setHintTextColor(jint(gray)); edit.setHint("@username или Telegram ID"); edit.setSingleLine(True)
             safe(lambda: edit.setCursorColor(jint(accent)))
             safe(lambda: edit.setLineColors(jint(alpha(gray, 0.45)), jint(accent), jint(red_col)))
             if current_query: edit.setText(current_query); safe(lambda: edit.setSelection(len(current_query)))
             box_view.addView(edit, LayoutHelper.createLinear(-1, 42))
+            status_lbl = label(ctx, "", 11.5, gray); status_lbl.setPadding(dp(2), dp(6), dp(2), dp(2))
+            status_lbl.setVisibility(View.GONE); box_view.addView(status_lbl, LayoutHelper.createLinear(-1, -2))
+            results_box = linear(ctx, vertical=True, gravity=Gravity.NO_GRAVITY)
+            results_scroll = ScrollView(ctx); results_scroll.setVerticalScrollBarEnabled(False)
+            results_scroll.addView(results_box, LayoutHelper.createFrame(-1, -2))
+            results_scroll.setVisibility(View.GONE)
+            box_view.addView(results_scroll, LayoutHelper.createLinear(-1, -2, 0, 2, 0, 4))
             is_chat = [str(current_query or "").strip().startswith("-")]; chk_row = linear(ctx, gravity=Gravity.CENTER_VERTICAL)
-            chk_row.setPadding(dp(2), dp(10), dp(2), dp(6))
+            chk_row.setPadding(dp(2), dp(8), dp(2), dp(6))
             chk_row.setBackground(Theme.createSelectorDrawable(alpha(accent, 0.14), 2)); chk_badge = TextView(ctx)
             chk_badge.setGravity(Gravity.CENTER); chk_badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13)
             chk_row.addView(chk_badge, LayoutHelper.createLinear(20, 20, Gravity.CENTER_VERTICAL, 0, 0, 10, 0))
             chk_row.addView(label(ctx, "Числовой ID канала или группы", 14, black),
                             LayoutHelper.createLinear(0, -2, 1.0, Gravity.CENTER_VERTICAL))
+            holder = [None]; closed = [False]; search_gen = [0]; timer_ref = [None]
+            prev_len = [len(str(current_query or ""))]; resolved_single = [None]
+            def make_peer_avatar(obj):
+                biv_cls, av_cls = _avatar_widget_classes()
+                if biv_cls is not None and av_cls is not None:
+                    biv = safe(lambda: biv_cls(ctx)); av_dr = safe(av_cls)
+                    if biv is not None and av_dr is not None:
+                        rec = safe(biv.getImageReceiver)
+                        if rec is not None: safe(lambda: rec.setCurrentAccount(jint(account)))
+                        safe(lambda: biv.setRoundRadius(jint(dp(18))))
+                        ok = safe(lambda: (av_dr.setInfo(jint(account), obj), True), False)
+                        if not ok: ok = safe(lambda: (av_dr.setInfo(obj), True), False)
+                        if not ok: av_dr = safe(lambda: av_cls(obj)) or av_dr
+                        if safe(lambda: (biv.setForUserOrChat(obj, av_dr), True), False):
+                            biv.setClickable(False); biv.setFocusable(False); return biv
+                return avatar_badge(ctx, peer_title(obj), accent, size_dp=36, font_dp=14)
+            def pick_item(obj, raw_q):
+                if closed[0] or obj is None: return
+                closed[0] = True
+                if timer_ref[0] is not None: safe(timer_ref[0].cancel); timer_ref[0] = None
+                store_peer(account, obj, from_cache=False)
+                safe(lambda: holder[0] and holder[0].dismiss())
+                if on_picked is not None: on_picked(obj, raw_q)
+            def render_results(items, mode_tag="username", status_text="", single_query=""):
+                if closed[0]: return
+                results_box.removeAllViews()
+                if status_text:
+                    status_lbl.setText(status_text); status_lbl.setVisibility(View.VISIBLE)
+                else:
+                    status_lbl.setVisibility(View.GONE)
+                if not items:
+                    results_scroll.setVisibility(View.GONE); return
+                limit_n = 1 if mode_tag == "id" else 5
+                shown = items[:limit_n]
+                for idx, obj in enumerate(shown):
+                    row = linear(ctx, gravity=Gravity.CENTER_VERTICAL)
+                    row.setPadding(dp(8), dp(7), dp(10), dp(7))
+                    row.setBackground(pressable(card_bg if mode_tag == "id" else Color.TRANSPARENT, 10, alpha(accent, 0.16)))
+                    av = make_peer_avatar(obj)
+                    row.addView(av, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL, 0, 0, 10, 0))
+                    col = linear(ctx, vertical=True, gravity=Gravity.CENTER_VERTICAL)
+                    t_name = peer_title(obj) or "Профиль"
+                    col.addView(label(ctx, t_name, 14.5, black, bold=True), LayoutHelper.createLinear(-1, -2))
+                    uname = peer_username(obj); info = peer_kind_and_id(obj)
+                    kind = info[0] if info else "user"; pid = info[1] if info else 0
+                    sub_parts = []
+                    if uname: sub_parts.append(f"@{uname}")
+                    if kind == "channel": sub_parts.append("Канал")
+                    elif kind == "chat": sub_parts.append("Группа")
+                    if mode_tag == "id" and pid:
+                        sub_parts.append(f"-100{pid}" if kind == "channel" else (f"-{pid}" if kind == "chat" else str(pid)))
+                    sub_txt = " · ".join(sub_parts) if sub_parts else (f"ID {pid}" if pid else "Telegram")
+                    col.addView(label(ctx, sub_txt, 12, accent if uname else gray), LayoutHelper.createLinear(-1, -2, 0, 1, 0, 0))
+                    row.addView(col, LayoutHelper.createLinear(0, -2, 1.0, Gravity.CENTER_VERTICAL))
+                    pick_q = f"@{uname}" if uname else (single_query or str(pid or ""))
+                    row.setOnClickListener(OnClickListener(lambda v, o=obj, pq=pick_q: (haptic(v), pick_item(o, pq))))
+                    rlp = LinearLayout.LayoutParams(-1, -2)
+                    if idx > 0: rlp.topMargin = dp(2)
+                    results_box.addView(row, rlp)
+                max_h = dp(64) if mode_tag == "id" else dp(min(len(shown), 5) * 52 + 6)
+                results_scroll.setLayoutParams(LayoutHelper.createLinear(-1, -2 if len(shown) <= 5 else int(max_h / dp(1)), 0, 2, 0, 4))
+                results_scroll.setVisibility(View.VISIBLE)
+            def trigger_search(raw_text, is_paste=False):
+                if closed[0]: return
+                if timer_ref[0] is not None: safe(timer_ref[0].cancel); timer_ref[0] = None
+                search_gen[0] += 1; gen = search_gen[0]; resolved_single[0] = None
+                raw = str(raw_text or "").strip()
+                mode, val, hint = classify_peer_input(raw)
+                if mode == "empty":
+                    render_results([], "empty", ""); return
+                if mode == "id":
+                    if hint in ("channel", "chat") and not is_chat[0]:
+                        is_chat[0] = True; sync_chk()
+                    digits_len = len(str(val))
+                    min_digits = 4 if (hint in ("channel", "chat") or is_chat[0]) else 5
+                    if digits_len < min_digits:
+                        render_results([], "id", ""); return
+                    render_results([], "id", f"Поиск профиля по ID {raw}...")
+                    delay = 0.08 if is_paste else 0.38
+                    def run_id():
+                        if closed[0] or search_gen[0] != gen: return
+                        def on_id_res(obj, err):
+                            if closed[0] or search_gen[0] != gen: return
+                            if obj is None:
+                                resolved_single[0] = None
+                                render_results([], "id", err or "Профиль с таким ID не найден")
+                            else:
+                                resolved_single[0] = (obj, raw)
+                                render_results([obj], "id", "Найден профиль (нажмите для выбора):", single_query=raw)
+                        resolve_peer_async(account, raw, force_chat=is_chat[0], on_done=on_id_res)
+                    tm = threading.Timer(delay, run_id); tm.daemon = True; timer_ref[0] = tm; tm.start()
+                    return
+                # Username search mode (top 5 closest like native Telegram @mentions)
+                q_str = str(val)
+                delay = 0.08 if is_paste else 0.24
+                render_results([], "username", f"Поиск @{q_str}...")
+                def run_uname():
+                    if closed[0] or search_gen[0] != gen: return
+                    def on_part(items):
+                        if closed[0] or search_gen[0] != gen: return
+                        if items: render_results(items, "username", f"Похожие профили ({len(items)}):")
+                    def on_fin(items, _err):
+                        if closed[0] or search_gen[0] != gen: return
+                        if items:
+                            if len(items) == 1 and peer_username(items[0]).lower() == q_str.lower():
+                                resolved_single[0] = (items[0], f"@{q_str}")
+                            render_results(items, "username", f"Похожие профили ({len(items)}):")
+                        else:
+                            render_results([], "username", f"По запросу @{q_str} ничего не найдено")
+                    search_peers_by_username_async(account, q_str, limit=5, on_partial=on_part, on_done=on_fin)
+                tm = threading.Timer(delay, run_uname); tm.daemon = True; timer_ref[0] = tm; tm.start()
             def sync_chk():
                 on = is_chat[0]; chk_badge.setText("✓" if on else ""); chk_badge.setTextColor(jint(Color.WHITE))
                 chk_badge.setBackground(rounded(accent if on else Color.TRANSPARENT, 5, stroke_color=accent if on else alpha(gray, 0.55)))
             sync_chk()
-            chk_row.setOnClickListener(OnClickListener(lambda v: (haptic(v), is_chat.__setitem__(0, not is_chat[0]), sync_chk())))
-            box_view.addView(chk_row, LayoutHelper.createLinear(-1, -2, 0, 4, 0, 0))
-            holder = [None]
+            def on_toggle_chk(v):
+                haptic(v); is_chat[0] = not is_chat[0]; sync_chk()
+                cur_t = str(edit.getText() or "").strip()
+                if classify_peer_input(cur_t)[0] == "id": trigger_search(cur_t, is_paste=True)
+            chk_row.setOnClickListener(OnClickListener(on_toggle_chk))
+            box_view.addView(chk_row, LayoutHelper.createLinear(-1, -2, 0, 2, 0, 0))
             if on_reset is not None:
                 rst_row = linear(ctx, gravity=Gravity.CENTER_VERTICAL); rst_row.setPadding(dp(4), dp(9), dp(4), dp(6))
                 rst_row.setBackground(Theme.createSelectorDrawable(alpha(red_col, 0.14), 2)); rst_ico = ImageView(ctx)
@@ -1022,9 +1144,20 @@ class QuotePlugin(BasePlugin):
                                 LayoutHelper.createLinear(-2, -2, Gravity.CENTER_VERTICAL))
                 rst_row.setOnClickListener(OnClickListener(lambda v: (haptic(v), safe(lambda: holder[0] and holder[0].dismiss()), on_reset())))
                 box_view.addView(rst_row, LayoutHelper.createLinear(-1, -2, 0, 4, 0, 0))
+            watcher = None
+            if SimpleTextWatcher is not None:
+                def on_txt_changed(txt):
+                    s = str(txt or "")
+                    pasted = (len(s) - prev_len[0]) >= 4
+                    prev_len[0] = len(s)
+                    trigger_search(s, is_paste=pasted)
+                watcher = SimpleTextWatcher(on_txt_changed)
+                safe(lambda: edit.addTextChangedListener(watcher))
             def on_apply(_dlg, _which):
                 raw = str(edit.getText() or "").strip()
                 if not raw: return BulletinHelper.show_error("Введите @username или ID")
+                if resolved_single[0] is not None and resolved_single[0][1].lstrip("@").lower() == raw.lstrip("@").lower():
+                    pick_item(resolved_single[0][0], raw); return
                 if parse_peer_query(raw) is None: return BulletinHelper.show_error("Неверный формат (@username, t.me/... или ID)")
                 spin = AlertDialogBuilder(ctx, AlertDialogBuilder.ALERT_TYPE_SPINNER, resources_provider=provider)
                 spin.set_title("Загрузка профиля..."); prog = spin.show()
@@ -1033,10 +1166,21 @@ class QuotePlugin(BasePlugin):
                     if obj is None: return BulletinHelper.show_error(err or "Не удалось найти")
                     if on_picked is not None: on_picked(obj, raw)
                 resolve_peer_async(account, raw, force_chat=is_chat[0], on_done=on_res)
+            def on_dismiss(*_a):
+                closed[0] = True
+                if timer_ref[0] is not None: safe(timer_ref[0].cancel); timer_ref[0] = None
+            dismiss_proxy = Dismiss(on_dismiss)
+            box_view.setTag((watcher, dismiss_proxy))
             dlg = AlertDialogBuilder(ctx, resources_provider=provider); dlg.set_title(title); dlg.set_view(box_view)
             dlg.set_positive_button("Применить", on_apply)
             dlg.set_neutral_button("Из чатов", lambda *_: self.pick_sender_dialog(account, sheet=sheet, on_picked=on_picked))
-            dlg.set_negative_button("Отмена"); holder[0] = dlg.show()
+            dlg.set_negative_button("Отмена")
+            if hasattr(dlg, "set_on_dismiss_listener"): safe(lambda: dlg.set_on_dismiss_listener(on_dismiss))
+            shown_dlg = dlg.show(); holder[0] = shown_dlg
+            java_dlg = safe(shown_dlg.get_dialog) if hasattr(shown_dlg, "get_dialog") else shown_dlg
+            if java_dlg is not None and hasattr(java_dlg, "setOnDismissListener"):
+                safe(lambda: java_dlg.setOnDismissListener(dismiss_proxy))
+            if current_query: trigger_search(current_query, is_paste=True)
         except Exception as e:
             warn("peer picker dialog", traceback.format_exc()); BulletinHelper.show_error(f"Ошибка окна выбора: {str(e)[:60]}")
     def on_picker_destroy(self, param):
@@ -1960,7 +2104,10 @@ class QuotePlugin(BasePlugin):
                     created = self.save_participant_profile(
                         CustomParticipant(0, kind, pid, peer_title(obj) or "Участник", out=False, peer_obj=obj))
                     run_on_ui_thread(lambda: on_pick(created) if on_pick is not None else reopen(pick_mode=False))
-                self.open_peer_picker(account, "Добавить профиль из Telegram", on_tg, sheet=sheet)
+                self.open_peer_picker(
+                    ctx, provider, "Добавить профиль из Telegram", account,
+                    sheet=sheet, on_picked=on_tg,
+                )
             elif act in by_id: edit_profile(by_id[act])
         show_choice_dialog(ctx, provider, "База профилей", options, m_chosen)
     def _sub_dir(self, name): d = os.path.join(self.tmp or tmp_dir(), name); os.makedirs(d, exist_ok=True); return d

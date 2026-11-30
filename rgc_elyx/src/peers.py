@@ -210,6 +210,206 @@ def resolve_peer_async(account, query, force_chat=False, on_done=None):
         send_tl(req, on_u_res)
     run_on_queue(work, PLUGINS_QUEUE)
 
+def peer_username(obj):
+    if obj is None: return ""
+    u = str(getattr(obj, "username", None) or "").strip()
+    if u: return u
+    ulist = getattr(obj, "usernames", None)
+    if ulist is not None:
+        sz = int(safe(ulist.size, 0) or 0)
+        for i in range(sz):
+            item = safe(lambda idx=i: ulist.get(idx))
+            if item is not None and getattr(item, "active", True):
+                val = str(getattr(item, "username", None) or "").strip()
+                if val: return val
+    return ""
+
+def classify_peer_input(raw):
+    """Classify user input into ('empty', '', None), ('id', int_id, hint), or ('username', clean_query, None)."""
+    s = str(raw or "").strip()
+    if not s or s == "@": return ("empty", "", None)
+    tg_user = re.match(r"^tg://user\?.*?id=(-?\d+)", s, re.I)
+    if tg_user:
+        uid = int(tg_user.group(1))
+        return ("id", abs(uid), "user" if uid > 0 else "chat") if uid != 0 else ("empty", "", None)
+    tg_res = re.match(r"^tg://resolve\?.*?domain=([A-Za-z0-9_]{1,64})", s, re.I)
+    if tg_res: return ("username", tg_res.group(1), None)
+    s_no_proto = re.sub(r"^https?://", "", s, flags=re.I)
+    link_c = re.match(r"^(?:t\.me|telegram\.me|telegram\.dog)/c/(\d+)(?:/\d+)?(?:[?#].*)?$", s_no_proto, re.I)
+    if link_c:
+        cid = int(link_c.group(1))
+        return ("id", cid, "channel") if cid > 0 else ("empty", "", None)
+    link_u = re.match(r"^(?:t\.me|telegram\.me|telegram\.dog)/([A-Za-z0-9_]{1,64})(?:/.*|[?#].*)?$", s_no_proto, re.I)
+    if link_u: return ("username", link_u.group(1), None)
+    if re.match(r"^-100\d+$", s):
+        val = int(s[4:])
+        return ("id", val, "channel") if val > 0 else ("empty", "", None)
+    if re.match(r"^-\d+$", s):
+        val = abs(int(s))
+        return ("id", val, "chat") if val > 0 else ("empty", "", None)
+    if re.match(r"^\d+$", s):
+        val = int(s)
+        return ("id", val, None) if val > 0 else ("empty", "", None)
+    clean = s[1:].strip() if s.startswith("@") else s
+    if not clean: return ("empty", "", None)
+    return ("username", clean, None)
+
+def score_peer_match(obj, query, from_server=False):
+    """Score a User/Chat object against a username/name query (higher = closer match)."""
+    q = str(query or "").strip().lstrip("@").lower()
+    if not q or obj is None: return 0
+    if getattr(obj, "deleted", False): return 0
+    uname = peer_username(obj).lower()
+    unames = [uname] if uname else []
+    ulist = getattr(obj, "usernames", None)
+    if ulist is not None:
+        sz = int(safe(ulist.size, 0) or 0)
+        for i in range(sz):
+            item = safe(lambda idx=i: ulist.get(idx))
+            if item is not None and getattr(item, "active", True):
+                v = str(getattr(item, "username", None) or "").strip().lower()
+                if v and v not in unames: unames.append(v)
+    best = 0
+    for u in unames:
+        if u == q: best = max(best, 1000)
+        elif u.startswith(q): best = max(best, 800 - min(200, len(u) - len(q)))
+        else:
+            pos = u.find(q)
+            if pos >= 0: best = max(best, 600 - min(150, pos * 10 + (len(u) - len(q))))
+    title = peer_title(obj).lower()
+    if title:
+        if title == q: best = max(best, 450)
+        elif title.startswith(q): best = max(best, 400)
+        elif any(w.startswith(q) for w in title.split()): best = max(best, 260)
+        elif q in title: best = max(best, 160)
+    if best == 0 and from_server: best = 50
+    if best > 0 and isinstance(obj, TLRPC.User): best += 40
+    return best
+
+def search_peers_local(account, query, limit=5):
+    """Search locally cached Telegram users and dialogs immediately (0ms latency)."""
+    q = str(query or "").strip().lstrip("@").lower()
+    if not q: return []
+    ctrl = safe(lambda: MessagesController.getInstance(jint(account)))
+    if ctrl is None: return []
+    candidates = {}
+    def consider(obj):
+        if obj is None: return
+        info = peer_kind_and_id(obj)
+        if info is None or info in candidates: return
+        sc = score_peer_match(obj, q, from_server=False)
+        if sc > 0: candidates[info] = (sc, obj)
+    me = safe(lambda: UserConfig.getInstance(jint(account)).getCurrentUser())
+    if me is not None: consider(me)
+    users_map = safe(ctrl.getUsers)
+    if users_map is not None:
+        vals = safe(users_map.values)
+        if vals is not None:
+            it = safe(vals.iterator)
+            cnt = 0
+            while it is not None and cnt < 4000 and safe(it.hasNext, False):
+                u = safe(it.next); cnt += 1
+                if u is not None: consider(u)
+    dialogs = safe(ctrl.getAllDialogs)
+    if dialogs is not None:
+        dsz = min(300, int(safe(dialogs.size, 0) or 0))
+        for i in range(dsz):
+            d = safe(lambda idx=i: dialogs.get(idx))
+            did = int(getattr(d, "id", 0) or 0) if d is not None else 0
+            if did == 0: continue
+            if did > 0: consider(safe(lambda x=did: ctrl.getUser(Long(x))))
+            else: consider(safe(lambda x=-did: ctrl.getChat(Long(x))))
+    ranked = sorted(candidates.values(), key=lambda pair: (-pair[0], len(peer_username(pair[1]) or peer_title(pair[1]))))
+    return [obj for _, obj in ranked[:max(1, int(limit))]]
+
+def search_peers_by_username_async(account, query, limit=5, on_partial=None, on_done=None):
+    """Search Telegram usernames like native @mention autocomplete, returning top `limit` closest matches."""
+    q = str(query or "").strip().lstrip("@")
+    lim = max(1, int(limit or 5))
+    if not q:
+        if on_done is not None: run_on_ui_thread(lambda: on_done([], None))
+        return
+    done = [False]
+    def finish(items, err=None):
+        if done[0]: return
+        done[0] = True
+        for o in items: store_peer(account, o, from_cache=False)
+        if on_done is not None: run_on_ui_thread(lambda res=list(items), e=err: on_done(res, e))
+    def work():
+        local_hits = search_peers_local(account, q, limit=lim)
+        if local_hits and on_partial is not None:
+            run_on_ui_thread(lambda res=list(local_hits): on_partial(res))
+        if len(q) < 2:
+            finish(local_hits, None); return
+        ctrl = safe(lambda: MessagesController.getInstance(jint(account)))
+        req = TLRPC.TL_contacts_search(); req.q = q; req.limit = jint(max(10, lim * 3))
+        ref = [None]
+        def on_reply(res, err):
+            _REQ_REFS.discard(ref[0])
+            merged = {}
+            def add_obj(obj, srv=False):
+                if obj is None or getattr(obj, "deleted", False): return
+                info = peer_kind_and_id(obj)
+                if info is None: return
+                sc = score_peer_match(obj, q, from_server=srv)
+                if sc <= 0: return
+                prev = merged.get(info)
+                if prev is None or sc > prev[0]: merged[info] = (sc, obj)
+            for o in local_hits: add_obj(o, srv=False)
+            if res is not None:
+                users = safe(lambda: res.users); chats = safe(lambda: res.chats)
+                if ctrl is not None:
+                    if users is not None and users.size() > 0: safe(lambda: ctrl.putUsers(users, False))
+                    if chats is not None and chats.size() > 0: safe(lambda: ctrl.putChats(chats, False))
+                u_by_id = {}; c_by_id = {}
+                if users is not None:
+                    for i in range(users.size()):
+                        u = safe(lambda idx=i: users.get(idx))
+                        if u is not None: u_by_id[int(getattr(u, "id", 0) or 0)] = u
+                if chats is not None:
+                    for i in range(chats.size()):
+                        c = safe(lambda idx=i: chats.get(idx))
+                        if c is not None: c_by_id[int(getattr(c, "id", 0) or 0)] = c
+                def add_peer_list(plist):
+                    if plist is None: return
+                    for i in range(int(safe(plist.size, 0) or 0)):
+                        pr = safe(lambda idx=i: plist.get(idx))
+                        if pr is None: continue
+                        uid = int(getattr(pr, "user_id", 0) or 0)
+                        cid = int(getattr(pr, "channel_id", 0) or 0) or int(getattr(pr, "chat_id", 0) or 0)
+                        if uid and uid in u_by_id: add_obj(u_by_id[uid], srv=True)
+                        elif cid and cid in c_by_id: add_obj(c_by_id[cid], srv=True)
+                add_peer_list(getattr(res, "my_results", None))
+                add_peer_list(getattr(res, "results", None))
+                for u in u_by_id.values(): add_obj(u, srv=True)
+                for c in c_by_id.values(): add_obj(c, srv=True)
+            def rank_top():
+                ranked = sorted(merged.values(), key=lambda pair: (-pair[0], len(peer_username(pair[1]) or peer_title(pair[1]))))
+                return [obj for _, obj in ranked[:lim]]
+            top = rank_top()
+            has_exact = any(peer_username(o).lower() == q.lower() for o in top)
+            if not has_exact and re.match(r"^[A-Za-z0-9_]{4,64}$", q):
+                rreq = TLRPC.TL_contacts_resolveUsername(); rreq.username = q
+                rref = [None]
+                def on_exact(eres, _eerr):
+                    _REQ_REFS.discard(rref[0])
+                    if eres is not None:
+                        eu = safe(lambda: eres.users); ec = safe(lambda: eres.chats)
+                        if ctrl is not None:
+                            if eu is not None and eu.size() > 0: safe(lambda: ctrl.putUsers(eu, False))
+                            if ec is not None and ec.size() > 0: safe(lambda: ctrl.putChats(ec, False))
+                        if eu is not None and eu.size() > 0: add_obj(eu.get(0), srv=True)
+                        elif ec is not None and ec.size() > 0: add_obj(ec.get(0), srv=True)
+                    finish(rank_top(), None)
+                rcb = ReqCB(on_exact); rref[0] = rcb; _REQ_REFS.add(rcb)
+                try: ConnectionsManager.getInstance(jint(account)).sendRequest(rreq, rcb); return
+                except Exception: _REQ_REFS.discard(rcb)
+            finish(top, None)
+        cb = ReqCB(on_reply); ref[0] = cb; _REQ_REFS.add(cb)
+        try: ConnectionsManager.getInstance(jint(account)).sendRequest(req, cb)
+        except Exception as e: _REQ_REFS.discard(cb); finish(local_hits, str(e)[:60])
+    run_on_queue(work, PLUGINS_QUEUE)
+
 def clone_with_sender(msg, account, peer, clear_saved=False):
     owner = msg.messageOwner; clone = TLRPC.TL_message()
     for name in SENDER_COPY_FIELDS:

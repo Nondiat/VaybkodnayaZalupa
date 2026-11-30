@@ -355,7 +355,9 @@ def make_scaled_anim_plan(plan, max_side=720):
     sx = scaled_bmp.getWidth() / float(max(1, w))
     sy = scaled_bmp.getHeight() / float(max(1, h))
     scaled_slots = scale_anim_slots(plan.slots, sx, sy)
-    return AnimPlan(scaled_bmp, scaled_slots, plan.count, plan.opt, plan.bg_fallback), True
+    base_eff = getattr(plan, "eff_scale", None)
+    if base_eff is None: base_eff = 1.0 if plan.opt.sticker else plan.opt.scale
+    return AnimPlan(scaled_bmp, scaled_slots, plan.count, plan.opt, plan.bg_fallback, base_eff * min(sx, sy)), True
 
 def recycle_anim_plan_overlays(plan):
     if plan is None: return
@@ -373,7 +375,9 @@ def render_plan_bitmap_at(plan, chat, t_ms=0, cursors=None, frame_map=None, max_
             if s.media_path not in cmap: cmap[s.media_path] = AnimCursor(s.media_path, max_side=max_cursor_side)
         draw_anim_slots(c, out, plan.slots, cmap, int(t_ms), opt, frame_map=frame_map, clamp=True)
         if not skip_post:
-            factor = 1.0 if opt.sticker else opt.scale; opt.watermark.draw(c, out, chat, plan.count, factor)
+            factor = getattr(plan, "eff_scale", None)
+            if factor is None: factor = 1.0 if opt.sticker else opt.scale
+            opt.watermark.draw(c, out, chat, plan.count, factor)
             jpeg = not opt.sticker and opt.fmt.name == "JPEG"
             if not jpeg and not opt.sticker and opt.corner > 0: out = swap(out, round_bitmap(out, int(dp(opt.corner) * factor)))
             if jpeg: out = swap(out, flatten(out))
@@ -502,7 +506,8 @@ def _encode_mp4_pass(plan, out_path, bw, bh, max_side, fps, total_frames, dur_us
         muxer = MediaMuxer(out_path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         info = MediaCodec.BufferInfo(); video_track = -1; audio_track = -1; copy_paint = Paint()
         copy_paint.setXfermode(PorterDuffXfermode(PorterDuff.Mode.SRC)); fc = Canvas(frame_bmp)
-        wm_scale = sx * (1.0 if opt.sticker else opt.scale)
+        base_eff = getattr(plan, "eff_scale", None)
+        wm_scale = sx * (base_eff if base_eff is not None else (1.0 if opt.sticker else opt.scale))
         corner_px = int(dp(opt.corner) * wm_scale) if (not opt.sticker and opt.corner > 0 and opt.fmt.name != "JPEG") else 0
         corner_path = None
         if corner_px > 0:
@@ -581,7 +586,8 @@ def encode_gif_plan(plan, out_path, media_info_fn, chat=None, on_progress=None, 
         for s in slots:
             if s.media_path not in cursors: cursors[s.media_path] = AnimCursor(s.media_path, max_side=max(240, min(640, max(gw, gh))))
         copy_paint = Paint(); copy_paint.setXfermode(PorterDuffXfermode(PorterDuff.Mode.SRC)); fc = Canvas(frame_bmp)
-        wm_scale = sx * (1.0 if opt.sticker else opt.scale)
+        base_eff = getattr(plan, "eff_scale", None)
+        wm_scale = sx * (base_eff if base_eff is not None else (1.0 if opt.sticker else opt.scale))
         corner_px = int(dp(opt.corner) * wm_scale) if (not opt.sticker and opt.corner > 0 and opt.fmt.name != "JPEG") else 0
         frames = []
         for idx in range(total_frames):

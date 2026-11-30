@@ -95,7 +95,8 @@ class TestRGCElyx(unittest.TestCase):
             self.assertEqual(meta.get("id"), "ROFLquotecreate")
             self.assertRegex(meta["id"], r"^[a-zA-Z0-9_]{2,32}$")
             self.assertEqual(meta.get("name"), "ROFL giga quote")
-            self.assertEqual(meta.get("version"), "3.2.0")
+            self.assertEqual(meta.get("version"), "4.0")
+            self.assertEqual(meta.get("author"), "@itskotovski & @JasonVurhyz & @Nondiat & 4 Neon & 4 hydrogen")
             self.assertTrue(meta.get("min_version"))
 
             main_src = zf.read("main.py").decode("utf-8")
@@ -478,6 +479,161 @@ class TestRGCElyx(unittest.TestCase):
         # Extra release after zero must not double-recycle
         ref.release()
         self.assertEqual(b.recycled, 1)
+
+    def test_08_rescale_clamp_keeps_gif_slots_aligned(self):
+        """Regression test: >3 GIFs at 3x scale hits rescale()'s 8192px cap; slots must use actual (sx, sy)."""
+        class FakeBmp:
+            def __init__(self, w, h):
+                self.w, self.h = int(w), int(h)
+                self.recycled = 0
+            def getWidth(self): return self.w
+            def getHeight(self): return self.h
+            def recycle(self): self.recycled += 1
+
+        class FakeBitmap:
+            @staticmethod
+            def createScaledBitmap(bmp, w, h, filt):
+                return FakeBmp(w, h)
+
+        env_ns = _extract_defs(
+            ELYX_SRC / "src" / "env.py",
+            {"AnimSlot", "AnimPlan", "rescale", "swap"},
+            {
+                "namedtuple": namedtuple,
+                "math": math,
+                "Bitmap": FakeBitmap,
+                "safe": lambda fn, default=None: fn() if callable(fn) else default,
+            },
+        )
+        AnimSlot = env_ns["AnimSlot"]
+        AnimPlan = env_ns["AnimPlan"]
+        rescale = env_ns["rescale"]
+        swap = env_ns["swap"]
+
+        mask_ns = _extract_defs(
+            ELYX_SRC / "src" / "masks.py",
+            {"_shift_overlay", "_scale_overlay", "shift_anim_slots", "scale_anim_slots"},
+            {
+                "AnimSlot": AnimSlot,
+                "box": lambda l, t, r, b: (int(l), int(t), int(r), int(b)) if r > l and b > t else None,
+                "shift_path": lambda p, dx, dy: p,
+                "Matrix": type("Matrix", (), {"setScale": lambda self, sx, sy: None}),
+                "Path": lambda p: p,
+                "jfloat": float,
+            },
+        )
+        scale_anim_slots = mask_ns["scale_anim_slots"]
+
+        # Simulate 4 GIFs stacked vertically (1080 x 3600) at 3x scale -> clamped to 8192px height
+        old_w, old_h = 1080, 3600
+        final = FakeBmp(old_w, old_h)
+        slots = [
+            AnimSlot(
+                bounds=(80, 100 + i * 860, 780, 820 + i * 860),
+                erase_bounds=None, media_path=f"/tmp/g{i}.mp4", src_rect=None,
+                circle=False, radius=18, bg=None, shape=None,
+                is_media=True, slot_key=("g", i), fit_mode="cover",
+            )
+            for i in range(4)
+        ]
+
+        # Run the exact render_plan scaling logic
+        factor = 3.0
+        final = swap(final, rescale(final, factor))
+        sx = final.getWidth() / float(old_w)
+        sy = final.getHeight() / float(old_h)
+        eff = min(sx, sy)
+        scaled_slots = scale_anim_slots(slots, sx, sy)
+
+        self.assertEqual(final.getHeight(), 8192)
+        self.assertLess(eff, 2.3)  # clamped well below 3.0
+        for orig, sc in zip(slots, scaled_slots):
+            self.assertAlmostEqual(sc.bounds[0], orig.bounds[0] * sx, delta=1)
+            self.assertAlmostEqual(sc.bounds[1], orig.bounds[1] * sy, delta=1)
+            self.assertAlmostEqual(sc.bounds[2], orig.bounds[2] * sx, delta=1)
+            self.assertAlmostEqual(sc.bounds[3], orig.bounds[3] * sy, delta=1)
+            self.assertLessEqual(sc.bounds[2], final.getWidth())
+            self.assertLessEqual(sc.bounds[3], final.getHeight())
+
+        # Verify renderer.py actually uses final.getWidth()/old_w and not raw scale_anim_slots(slots, factor)
+        renderer_src = (ELYX_SRC / "src" / "renderer.py").read_text(encoding="utf-8")
+        self.assertNotIn("scale_anim_slots(slots, factor)", renderer_src)
+        self.assertIn("scale_anim_slots(slots, sx, sy)", renderer_src)
+        self.assertIn("ph_rec.setAlpha(0.0)", renderer_src)
+
+    def test_09_peer_picker_callsites_and_search_ranking(self):
+        # 1. Verify every open_peer_picker(...) call passes (ctx, provider, title, account) + on_picked=
+        found_calls = 0
+        for fp in sorted((ELYX_SRC / "src").rglob("*.py")):
+            tree = ast.parse(fp.read_text(encoding="utf-8"), filename=str(fp))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "open_peer_picker":
+                    found_calls += 1
+                    self.assertGreaterEqual(
+                        len(node.args), 4,
+                        f"open_peer_picker at {fp.name}:{node.lineno} must pass (ctx, provider, title, account)",
+                    )
+                    kw_names = {kw.arg for kw in node.keywords}
+                    self.assertIn(
+                        "on_picked", kw_names,
+                        f"open_peer_picker at {fp.name}:{node.lineno} must pass on_picked=",
+                    )
+        self.assertGreaterEqual(found_calls, 5)
+
+        # 2. Test classify_peer_input and score_peer_match
+        class FakeUser:
+            def __init__(self, uid, username="", first_name="", last_name="", deleted=False):
+                self.id = uid
+                self.username = username
+                self.first_name = first_name
+                self.last_name = last_name
+                self.deleted = deleted
+
+        class FakeChat:
+            def __init__(self, cid, username="", title=""):
+                self.id = cid
+                self.username = username
+                self.title = title
+
+        FakeTLRPC = SimpleNamespace(User=FakeUser, Chat=FakeChat)
+        peers_ns = _extract_defs(
+            ELYX_SRC / "src" / "peers.py",
+            {"peer_username", "peer_title", "classify_peer_input", "score_peer_match"},
+            {
+                "re": re,
+                "TLRPC": FakeTLRPC,
+                "UserObject": SimpleNamespace(getUserName=lambda u: f"{u.first_name} {u.last_name}".strip()),
+                "safe": lambda fn, default=None: fn() if callable(fn) else default,
+            },
+        )
+        classify = peers_ns["classify_peer_input"]
+        score = peers_ns["score_peer_match"]
+
+        self.assertEqual(classify(""), ("empty", "", None))
+        self.assertEqual(classify("  @  "), ("empty", "", None))
+        self.assertEqual(classify("@duro"), ("username", "duro", None))
+        self.assertEqual(classify("https://t.me/durov"), ("username", "durov", None))
+        self.assertEqual(classify("tg://resolve?domain=durov"), ("username", "durov", None))
+        self.assertEqual(classify("123456789"), ("id", 123456789, None))
+        self.assertEqual(classify("-1001234567890"), ("id", 1234567890, "channel"))
+        self.assertEqual(classify("-987654"), ("id", 987654, "chat"))
+        self.assertEqual(classify("tg://user?id=555555"), ("id", 555555, "user"))
+        self.assertEqual(classify("t.me/c/999888/12"), ("id", 999888, "channel"))
+
+        u_exact = FakeUser(1, username="durov", first_name="Pavel")
+        u_pref_short = FakeUser(2, username="durov1", first_name="Pavel 1")
+        u_pref_long = FakeUser(3, username="durov_official_fan", first_name="Fan")
+        u_sub = FakeUser(4, username="real_durov", first_name="Real")
+        u_name = FakeUser(5, username="other", first_name="Durov Channel")
+        u_deleted = FakeUser(6, username="durov", first_name="Deleted", deleted=True)
+        c_exact = FakeChat(7, username="durov", title="Durov")
+
+        self.assertEqual(score(u_deleted, "durov"), 0)
+        self.assertGreater(score(u_exact, "durov"), score(c_exact, "durov"))
+        self.assertGreater(score(u_exact, "durov"), score(u_pref_short, "durov"))
+        self.assertGreater(score(u_pref_short, "durov"), score(u_pref_long, "durov"))
+        self.assertGreater(score(u_pref_long, "durov"), score(u_sub, "durov"))
+        self.assertGreater(score(u_sub, "durov"), score(u_name, "durov"))
 
 
 if __name__ == "__main__":
