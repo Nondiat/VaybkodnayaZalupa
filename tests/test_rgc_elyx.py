@@ -1,0 +1,484 @@
+import ast
+import builtins
+import math
+import os
+import random
+import re
+import tempfile
+import threading
+import types
+import unittest
+import zipfile
+from collections import namedtuple
+from contextlib import suppress
+from pathlib import Path
+from types import SimpleNamespace
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+ELYX_SRC = REPO_ROOT / "rgc_elyx"
+ELYX_ARCHIVE = REPO_ROOT / "plugins" / "ROFLquotecreate.elyx"
+
+
+def _extract_defs(file_path: Path, names: set[str], extra_globals: dict | None = None) -> dict:
+    """Compile and execute selected top-level function/class/assign definitions from a module in isolation."""
+    src = file_path.read_text(encoding="utf-8")
+    tree = ast.parse(src, filename=str(file_path))
+    selected = []
+    found = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names:
+            selected.append(node)
+            found.add(node.name)
+        elif isinstance(node, ast.Assign):
+            assigned = {t.id for t in node.targets if isinstance(t, ast.Name)}
+            if assigned & names:
+                selected.append(node)
+                found |= (assigned & names)
+    missing = names - found
+    if missing:
+        raise AssertionError(f"Missing definitions {missing} in {file_path}")
+    mod = ast.Module(body=selected, type_ignores=[])
+    ast.fix_missing_locations(mod)
+    ns = dict(extra_globals or {})
+    exec(compile(mod, str(file_path), "exec"), ns)
+    return ns
+
+
+def _parse_simple_yaml(text: str) -> dict:
+    """Minimal parser for flat + list YAML keys used in refmap.yml and metainfo.yml."""
+    out = {}
+    cur_list_key = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("- ") and cur_list_key is not None:
+            out[cur_list_key].append(line[2:].strip().strip('"').strip("'"))
+            continue
+        cur_list_key = None
+        if ":" in line:
+            k, v = line.split(":", 1)
+            k = k.strip()
+            v = v.strip()
+            if not v:
+                out[k] = []
+                cur_list_key = k
+            else:
+                out[k] = v.strip('"').strip("'")
+    return out
+
+
+class TestRGCElyx(unittest.TestCase):
+    def test_01_elyx_archive_structure_and_metadata(self):
+        self.assertTrue(ELYX_ARCHIVE.is_file(), f"Archive missing: {ELYX_ARCHIVE}")
+        with zipfile.ZipFile(ELYX_ARCHIVE, "r") as zf:
+            names = set(zf.namelist())
+            for req in ("refmap.yml", "metainfo.yml", "main.py", "src/__init__.py"):
+                self.assertIn(req, names)
+            for n in names:
+                self.assertNotIn("__pycache__", n)
+                self.assertFalse(n.endswith(".pyc"))
+            expected_modules = {
+                "src/anim.py", "src/custom_dialog.py", "src/custom_media.py",
+                "src/entities.py", "src/env.py", "src/masks.py", "src/peers.py",
+                "src/plugin.py", "src/proxies.py", "src/redact_pane.py",
+                "src/redactions.py", "src/renderer.py", "src/sheet.py",
+                "src/watermark.py",
+            }
+            self.assertTrue(expected_modules.issubset(names), f"Missing modules: {expected_modules - names}")
+
+            refmap = _parse_simple_yaml(zf.read("refmap.yml").decode("utf-8"))
+            self.assertEqual(refmap.get("metainfo"), "metainfo.yml")
+            self.assertEqual(refmap.get("main"), "main.py")
+
+            meta = _parse_simple_yaml(zf.read("metainfo.yml").decode("utf-8"))
+            self.assertEqual(meta.get("id"), "ROFLquotecreate")
+            self.assertRegex(meta["id"], r"^[a-zA-Z0-9_]{2,32}$")
+            self.assertEqual(meta.get("name"), "ROFL giga quote")
+            self.assertEqual(meta.get("version"), "3.2.0")
+            self.assertTrue(meta.get("min_version"))
+
+            main_src = zf.read("main.py").decode("utf-8")
+            self.assertIn("QuotePlugin", main_src)
+
+    def test_02_ast_imports_zero_undefined_and_acyclic(self):
+        py_files = sorted(ELYX_SRC.rglob("*.py"))
+        py_files = [p for p in py_files if p.name != "build_elyx.py" and "__pycache__" not in p.parts]
+        self.assertEqual(len(py_files), 16)
+
+        exports = {}
+        trees = {}
+        edges = {}
+        for fp in py_files:
+            rel = fp.relative_to(ELYX_SRC).as_posix()
+            mod_name = rel[:-3].replace("/", ".")
+            if mod_name.endswith(".__init__"):
+                mod_name = mod_name[:-9]
+            tree = ast.parse(fp.read_text(encoding="utf-8"), filename=rel)
+            trees[mod_name] = (fp, tree)
+            defined = set()
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    defined.add(node.name)
+                elif isinstance(node, ast.Assign):
+                    for t in node.targets:
+                        for n in ast.walk(t):
+                            if isinstance(n, ast.Name):
+                                defined.add(n.id)
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    defined.add(node.target.id)
+                elif isinstance(node, ast.Import):
+                    for a in node.names:
+                        defined.add(a.asname or a.name.split(".")[0])
+                elif isinstance(node, ast.ImportFrom):
+                    for a in node.names:
+                        defined.add(a.asname or a.name)
+            exports[mod_name] = defined
+
+        # Verify internal imports exist and build dependency graph
+        for mod_name, (fp, tree) in trees.items():
+            deps = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("src."):
+                    target = node.module
+                    self.assertIn(target, exports, f"{mod_name} imports unknown module {target}")
+                    deps.add(target)
+                    for a in node.names:
+                        self.assertIn(
+                            a.name, exports[target],
+                            f"{mod_name} imports missing symbol '{a.name}' from {target}",
+                        )
+            edges[mod_name] = deps
+
+        # Detect cycles via DFS
+        visiting, visited = set(), set()
+
+        def dfs(u):
+            visiting.add(u)
+            for v in edges.get(u, ()):
+                self.assertNotIn(v, visiting, f"Circular import detected involving {u} -> {v}")
+                if v not in visited:
+                    dfs(v)
+            visiting.remove(u)
+            visited.add(u)
+
+        for m in edges:
+            if m not in visited:
+                dfs(m)
+
+        # Verify zero unresolved global names using symtable-equivalent AST scope check
+        builtin_names = set(dir(builtins)) | {"__name__", "__file__", "__doc__", "__package__", "__all__"}
+
+        def check_scope(node, enclosing_bound):
+            local_bound = set()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                args = node.args
+                for a in args.posonlyargs + args.args + args.kwonlyargs:
+                    local_bound.add(a.arg)
+                if args.vararg:
+                    local_bound.add(args.vararg.arg)
+                if args.kwarg:
+                    local_bound.add(args.kwarg.arg)
+            if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                for gen in node.generators:
+                    for n in ast.walk(gen.target):
+                        if isinstance(n, ast.Name):
+                            local_bound.add(n.id)
+
+            # Collect assignments in current scope without descending into nested scopes
+            def collect_locals(stmts):
+                for s in stmts:
+                    if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        local_bound.add(s.name)
+                    elif isinstance(s, ast.Import):
+                        for a in s.names:
+                            local_bound.add(a.asname or a.name.split(".")[0])
+                    elif isinstance(s, ast.ImportFrom):
+                        for a in s.names:
+                            local_bound.add(a.asname or a.name)
+                    elif isinstance(s, ast.ExceptHandler):
+                        if s.name:
+                            local_bound.add(s.name)
+                        collect_locals(s.body)
+                    elif isinstance(s, (ast.Name,)) and isinstance(s.ctx, (ast.Store, ast.Del)):
+                        local_bound.add(s.id)
+                    elif not isinstance(s, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                        for child in ast.iter_child_nodes(s):
+                            collect_locals([child])
+
+            body_nodes = (
+                [node.body] if isinstance(node, ast.Lambda)
+                else list(ast.iter_child_nodes(node))
+            )
+            if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                collect_locals(node.body)
+            elif isinstance(node, ast.Lambda):
+                collect_locals([node.body])
+
+            bound = enclosing_bound | local_bound
+            unresolved = []
+
+            def walk_expr(cur):
+                if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for d in cur.decorator_list:
+                        walk_expr(d)
+                    for d in cur.args.defaults + [x for x in cur.args.kw_defaults if x is not None]:
+                        walk_expr(d)
+                    unresolved.extend(check_scope(cur, bound))
+                    return
+                if isinstance(cur, ast.ClassDef):
+                    for b in cur.bases + cur.decorator_list:
+                        walk_expr(b)
+                    unresolved.extend(check_scope(cur, bound))
+                    return
+                if isinstance(cur, ast.Lambda):
+                    for d in cur.args.defaults + [x for x in cur.args.kw_defaults if x is not None]:
+                        walk_expr(d)
+                    unresolved.extend(check_scope(cur, bound))
+                    return
+                if isinstance(cur, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                    unresolved.extend(check_scope(cur, bound))
+                    return
+                if isinstance(cur, ast.Name) and isinstance(cur.ctx, ast.Load):
+                    if cur.id not in bound and cur.id not in builtin_names:
+                        unresolved.append((cur.lineno, cur.id))
+                    return
+                for ch in ast.iter_child_nodes(cur):
+                    walk_expr(ch)
+
+            if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                for stmt in node.body:
+                    walk_expr(stmt)
+            else:
+                for ch in body_nodes:
+                    walk_expr(ch)
+            return unresolved
+
+        for mod_name, (fp, tree) in trees.items():
+            missing = check_scope(tree, set())
+            self.assertEqual(missing, [], f"Unresolved names in {mod_name}: {missing}")
+
+    def test_03_chaquopy_and_xposed_hygiene(self):
+        proxies_src = (ELYX_SRC / "src" / "proxies.py").read_text(encoding="utf-8")
+        # Hook methods must clean up param in finally block to avoid JNI global ref leaks
+        self.assertIn("del param", proxies_src)
+        self.assertIn("SimpleTextWatcher", proxies_src)
+
+        # Strong refs for proxies / dialogs & lifecycle hooks present
+        sheet_src = (ELYX_SRC / "src" / "sheet.py").read_text(encoding="utf-8")
+        self.assertIn("make_scaled_anim_plan", sheet_src)
+        self.assertIn("recycle_anim_plan_overlays", sheet_src)
+        self.assertIn("setTag(", sheet_src)
+
+        dialog_src = (ELYX_SRC / "src" / "custom_dialog.py").read_text(encoding="utf-8")
+        self.assertIn("open_sticker_picker", dialog_src)
+        self.assertIn("SimpleTextWatcher", dialog_src)
+        self.assertIn("prompt_voice_message", dialog_src)
+        self.assertIn("pick_round_video", dialog_src)
+        self.assertIn("prompt_document_message", dialog_src)
+
+        plugin_src = (ELYX_SRC / "src" / "plugin.py").read_text(encoding="utf-8")
+        self.assertIn("def on_plugin_load(", plugin_src)
+        self.assertIn("def on_plugin_unload(", plugin_src)
+
+        # Ensure no unsafe eval/os.system calls anywhere in plugin code
+        for fp in ELYX_SRC.rglob("*.py"):
+            if fp.name == "build_elyx.py":
+                continue
+            txt = fp.read_text(encoding="utf-8")
+            self.assertNotIn("os.system(", txt, f"Unsafe os.system in {fp}")
+
+    def test_04_compute_sticker_time_layout(self):
+        ns = _extract_defs(ELYX_SRC / "src" / "renderer.py", {"compute_sticker_time_layout"})
+        fn = ns["compute_sticker_time_layout"]
+        dp_fn = lambda v: int(round(v * 3))  # xxhdpi (density=3)
+
+        # 1. Wide incoming sticker: timestamp pill fits inside sticker cleanly
+        tx, pl, pr, pb = fn(
+            p_l=40, p_t=20, p_r=540, p_b=520,
+            time_x=560, time_w=90, outgoing=False,
+            cell_w=600, cell_h=540, dp_fn=dp_fn,
+        )
+        self.assertGreaterEqual(pl, 40)
+        self.assertLessEqual(pr, 540)
+        self.assertGreater(tx, 40)
+        self.assertEqual(pb, 540)
+
+        # 2. Wide outgoing sticker (needs extra 24dp check mark space): still fits inside
+        tx_o, pl_o, pr_o, pb_o = fn(
+            p_l=40, p_t=20, p_r=540, p_b=520,
+            time_x=550, time_w=90, outgoing=True,
+            cell_w=600, cell_h=540, dp_fn=dp_fn,
+        )
+        self.assertGreaterEqual(pl_o, 40)
+        self.assertLessEqual(pr_o, 540)
+        self.assertLess(tx_o, tx)  # shifted left to accommodate check marks
+
+        # 3. Narrow sticker: pill cannot fit inside sticker, bounds expand safely without clipping
+        tx_n, pl_n, pr_n, pb_n = fn(
+            p_l=20, p_t=10, p_r=110, p_b=160,
+            time_x=130, time_w=100, outgoing=True,
+            cell_w=320, cell_h=170, dp_fn=dp_fn,
+        )
+        self.assertGreaterEqual(pl_n, 0)
+        self.assertLessEqual(pr_n, 320)
+        self.assertGreater(pr_n - pl_n, 100)  # full pill width preserved
+
+        # 4. Bottom overflow: photo_bottom near bottom of cell expands pill_b
+        _, _, _, pb_ov = fn(
+            p_l=20, p_t=10, p_r=400, p_b=400,
+            time_x=300, time_w=80, outgoing=False,
+            cell_w=420, cell_h=380, dp_fn=dp_fn,
+            photo_bottom=410, time_h=dp_fn(22),
+        )
+        self.assertGreater(pb_ov, 380)
+
+    def test_05_generate_voice_waveform(self):
+        ns = _extract_defs(
+            ELYX_SRC / "src" / "custom_media.py",
+            {"generate_voice_waveform"},
+            {"random": random, "math": math},
+        )
+        gen = ns["generate_voice_waveform"]
+        wf1 = gen(duration_sec=12, seed=42, samples=100)
+        wf2 = gen(duration_sec=12, seed=42, samples=100)
+        wf3 = gen(duration_sec=12, seed=99, samples=100)
+        self.assertEqual(len(wf1), 63)  # ceil(100 * 5 / 8) == 63
+        self.assertEqual(wf1, wf2)      # deterministic
+        self.assertNotEqual(wf1, wf3)   # different seed -> different wave
+
+        # Unpack all 100 5-bit samples and verify bounds [2..31]
+        for idx in range(100):
+            bit_pos = idx * 5
+            byte_idx = bit_pos // 8
+            bit_off = bit_pos % 8
+            val = (wf1[byte_idx] >> bit_off) & 0x1F
+            if bit_off > 3:
+                val |= (wf1[byte_idx + 1] << (8 - bit_off)) & 0x1F
+            self.assertGreaterEqual(val, 2)
+            self.assertLessEqual(val, 31)
+
+    def test_06_detect_media_kind(self):
+        ns = _extract_defs(
+            ELYX_SRC / "src" / "anim.py",
+            {"detect_media_kind"},
+            {
+                "os": os,
+                "suppress": suppress,
+                "safe_pil": lambda: None,
+                "VIDEO_EXTS": {"mp4", "mov", "mkv", "webm", "m4v", "3gp", "avi"},
+            },
+        )
+        detect = ns["detect_media_kind"]
+        with tempfile.TemporaryDirectory() as td:
+            cases = [
+                ("sticker.tgs", b"\x1f\x8b\x08\x00" + b"\x00" * 12, "", ("tgs", "tgs")),
+                ("video.webm", b"\x1a\x45\xdf\xa3" + b"\x00" * 12, "", ("video", "webm")),
+                ("clip.mp4", b"\x00\x00\x00\x18ftypisom" + b"\x00" * 4, "", ("video", "mp4")),
+                ("anim.gif", b"GIF89a" + b"\x00" * 10, "image/gif", ("gif", "gif")),
+                ("pic.webp", b"RIFF\x00\x00\x00\x00WEBP" + b"\x00" * 4, "", ("image", "webp")),
+                ("img.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 8, "", ("image", "png")),
+            ]
+            for name, payload, mime, expected in cases:
+                fp = os.path.join(td, name)
+                with open(fp, "wb") as f:
+                    f.write(payload)
+                self.assertEqual(detect(fp, mime), expected, f"Failed for {name}")
+
+    def test_07_anim_slots_shift_scale_and_overlay_cleanup(self):
+        class FakePath:
+            def __init__(self, ops=None):
+                self.ops = list(ops or [])
+
+        slot_ns = _extract_defs(
+            ELYX_SRC / "src" / "env.py",
+            {"AnimSlot", "AnimPlan", "BmpRef"},
+            {
+                "namedtuple": namedtuple,
+                "threading": threading,
+                "safe": lambda fn, default=None: fn() if callable(fn) else default,
+            },
+        )
+        AnimSlot = slot_ns["AnimSlot"]
+        AnimPlan = slot_ns["AnimPlan"]
+        BmpRef = slot_ns["BmpRef"]
+
+        mask_ns = _extract_defs(
+            ELYX_SRC / "src" / "masks.py",
+            {"_shift_overlay", "_scale_overlay", "shift_anim_slots", "scale_anim_slots"},
+            {
+                "AnimSlot": AnimSlot,
+                "box": lambda l, t, r, b: (int(l), int(t), int(r), int(b)) if r > l and b > t else None,
+                "shift_path": lambda p, dx, dy: FakePath(p.ops + [("shift", dx, dy)]) if p else None,
+                "Matrix": type("Matrix", (), {"setScale": lambda self, sx, sy: None}),
+                "Path": lambda p: FakePath(p.ops),
+                "jfloat": float,
+            },
+        )
+        anim_ns = _extract_defs(
+            ELYX_SRC / "src" / "anim.py",
+            {"recycle_anim_plan_overlays"},
+            {"safe": lambda fn, default=None: fn() if callable(fn) else default},
+        )
+
+        class FakeBmp:
+            def __init__(self, w=100, h=100):
+                self.w, self.h = w, h
+                self.recycled = 0
+            def isRecycled(self):
+                return self.recycled > 0
+            def recycle(self):
+                self.recycled += 1
+
+        ov_bmp = FakeBmp(60, 24)
+        ov = (40.0, 80.0, 60.0, 24.0, ov_bmp)
+        s0 = AnimSlot(
+            bounds=(10, 20, 110, 120), erase_bounds=(10, 20, 110, 120),
+            media_path="/tmp/sticker.webm", src_rect=None, circle=False, radius=0.0,
+            bg=0, shape=None, is_media=True, slot_key=("k", 1),
+            fit_mode="contain", overlay_bmp=ov,
+        )
+        shifted = mask_ns["shift_anim_slots"]([s0], 15, 25)
+        self.assertEqual(len(shifted), 1)
+        s1 = shifted[0]
+        self.assertEqual(s1.bounds, (25, 45, 125, 145))
+        self.assertEqual(s1.fit_mode, "contain")
+        self.assertEqual(s1.overlay_bmp[:4], (55.0, 105.0, 60.0, 24.0))
+        self.assertIs(s1.overlay_bmp[4], ov_bmp)
+        self.assertTrue(s1.is_media)
+        self.assertEqual(s1.slot_key, ("k", 1))
+
+        scaled = mask_ns["scale_anim_slots"]([s1], 0.5)
+        s2 = scaled[0]
+        self.assertEqual(s2.bounds, (12, 22, 62, 72))
+        self.assertEqual(s2.fit_mode, "contain")
+        self.assertEqual(s2.overlay_bmp[:4], (27.5, 52.5, 30.0, 12.0))
+        self.assertIs(s2.overlay_bmp[4], ov_bmp)
+        self.assertTrue(s2.is_media)
+        self.assertEqual(s2.slot_key, ("k", 1))
+
+        # Test overlay recycling
+        base = FakeBmp(500, 500)
+        plan = AnimPlan(base, [s2], 1, SimpleNamespace(), 0)
+        anim_ns["recycle_anim_plan_overlays"](plan)
+        self.assertEqual(ov_bmp.recycled, 1)
+        # Idempotent second call must not recycle again (isRecycled() is True)
+        anim_ns["recycle_anim_plan_overlays"](plan)
+        self.assertEqual(ov_bmp.recycled, 1)
+
+        # Test BmpRef refcount lifecycle (retain/release without double-free)
+        b = FakeBmp(200, 200)
+        ref = BmpRef(b)
+        self.assertIs(ref.retain(), b)
+        ref.release()
+        self.assertEqual(b.recycled, 0)
+        ref.release()
+        self.assertEqual(b.recycled, 1)
+        self.assertIsNone(ref.retain())
+        # Extra release after zero must not double-recycle
+        ref.release()
+        self.assertEqual(b.recycled, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

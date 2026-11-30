@@ -1269,13 +1269,15 @@ class Sheet:
             if view_ref is not None: view_ref.release(); view_ref = None
             if full_ref is not None: full_ref.release(); full_ref = None
             if anim_ref is not None: anim_ref.release(); anim_ref = None
-            elif anim_plan is not None: recycle_anim_plan_overlays(anim_plan); safe(anim_plan.base_bmp.recycle)
+            elif anim_plan is not None: safe(anim_plan.base_bmp.recycle)
+            if anim_plan is not None: recycle_anim_plan_overlays(anim_plan)
             anim_plan = None; warn("preview render", traceback.format_exc()); error = str(e)
         run_on_ui_thread(lambda: self.apply(view_ref, full_ref, opt, dims, error, token, anim_plan, anim_ref))
     def apply(self, view_ref, full_ref, opt, dims, error, token, anim_plan=None, anim_ref=None):
         if self.sheet is None or token != self.gen:
             if view_ref is not None: view_ref.release()
             if full_ref is not None: full_ref.release()
+            if anim_plan is not None and anim_plan is not self.anim_plan: recycle_anim_plan_overlays(anim_plan)
             if anim_ref is not None: anim_ref.release()
             return
         initial = self.bitmap is None; adopted = False
@@ -1288,6 +1290,7 @@ class Sheet:
         if not adopted:
             if view_ref is not None and view_ref is not self.view_ref: view_ref.release()
             if full_ref is not None and full_ref is not self.full_ref: full_ref.release()
+            if anim_plan is not None and anim_plan is not self.anim_plan: recycle_anim_plan_overlays(anim_plan)
             if anim_ref is not None: anim_ref.release()
         self.busy = False
         if error:

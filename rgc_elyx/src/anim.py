@@ -362,7 +362,7 @@ def recycle_anim_plan_overlays(plan):
     for s in getattr(plan, "slots", None) or ():
         ov = getattr(s, "overlay_bmp", None)
         if ov is not None and len(ov) >= 5 and ov[4] is not None:
-            safe(ov[4].recycle)
+            if not safe(ov[4].isRecycled, False): safe(ov[4].recycle)
 
 def render_plan_bitmap_at(plan, chat, t_ms=0, cursors=None, frame_map=None, max_cursor_side=MASK_IMAGE_LIMIT, skip_post=False):
     opt = plan.opt; src = plan.base_bmp; w, h = src.getWidth(), src.getHeight(); out = new_bitmap(w, h)
