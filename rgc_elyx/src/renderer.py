@@ -6,6 +6,7 @@ from src.anim import (detect_media_kind, probe_media, recycle_anim_plan_overlays
 from src.entities import (album_geometry, build_quote_reply_index, find_reply_target_key, group_of, make_album, msg_source_text_u, propagated_reply_masks, strip_media)
 from src.peers import (patched, prepare_messages)
 from src.custom_media import (extract_custom_media_thumb)
+from src.dialog_chrome import (clip_and_shift_anim_slots, compute_dialog_viewport, draw_dialog_footer, draw_dialog_header, draw_pinned_bar)
 
 def compute_sticker_time_layout(p_l, p_t, p_r, p_b, time_x, time_w, outgoing, cell_w, cell_h, dp_fn, photo_bottom=None, time_h=None):
     """Keep sticker timestamp pill inside the sticker when it fits, and always expand crop bounds so it never clips.
@@ -39,6 +40,9 @@ class Renderer:
         self.img_loader = img_loader; self.media_loader = media_loader; self.defer_anim = False; self.overridden = set()
         self.quote_index = None; self.ctx = chat.getParentActivity(); self.provider = self.res = self.delegate = None
         self.cell = self.action = None; self.receivers = (); self._attach_bmps = {}; self.draw_errors = []
+    def _active_dialog_cfg(self):
+        cfg = getattr(self.opt, "dialog_cfg", None)
+        return cfg if (cfg is not None and getattr(cfg, "enabled", False)) else None
     def mask_media(self, custom_path=None):
         if self.opt.style != 5: return None, None
         target = custom_path if (self.opt.mask.image_mode == 1 and custom_path) else self.opt.mask.image_path
@@ -125,6 +129,26 @@ class Renderer:
         self.collect = True; pieces = self.run_draw()
         if not pieces: return None, []
         final, geoms, _ = self.compose(pieces, wallpaper_bmp); return final, geoms
+    def render_dialog_feed(self, wallpaper_bmp):
+        if not self.msgs: return None
+        pieces = self.run_draw()
+        if not pieces: return None
+        try:
+            width, _ = self.surface()
+            placed, y, min_y, max_y = [], 0, 0, 0
+            for index, piece in enumerate(pieces):
+                top = y - piece.inset; min_y, max_y = min(min_y, top), max(max_y, top + piece.bmp.getHeight())
+                placed.append((piece, top)); y += piece.height + (dp(2) if index < len(pieces) - 1 else 0)
+            feed_pad = dp(10); feed_h = max(1, max_y - min_y) + feed_pad * 2
+            feed = new_bitmap(width, feed_h); canvas = Canvas(feed)
+            if self.opt.bg_type == 2 and self.opt.bg_color & 0xFF000000: canvas.drawColor(jint(self.opt.bg_color))
+            elif wallpaper_bmp is not None: tile_wallpaper(canvas, wallpaper_bmp, width, feed_h, 0)
+            else: canvas.drawColor(jint(tcolor(Theme.key_chat_wallpaper, self.provider)))
+            for piece, top in placed:
+                canvas.drawBitmap(piece.bmp, 0.0, float(feed_pad + top - min_y), None)
+            return feed
+        finally:
+            for piece in pieces: safe(piece.bmp.recycle)
     def neighbours(self, msgs):
         last = len(msgs) - 1
         def same(a, b):
@@ -142,9 +166,11 @@ class Renderer:
         return max(1, list_width, AndroidUtilities.displaySize.x), max(1, AndroidUtilities.displaySize.y)
     def show_out_sender(self, msg):
         if not safe(msg.isOutOwner, False): return False
+        if self._active_dialog_cfg() is not None: return False
         if self.opt.show_pm_sender and self.chat.getCurrentChat() is None: return True
         return msg_key(msg) in self.overridden
     def force_avatar_keys(self, entries):
+        if self._active_dialog_cfg() is not None: return set()
         chat_obj = self.chat.getCurrentChat(); in_pm = chat_obj is None
         pm_chat = (chat_obj is not None) or bool(self.opt.show_pm_sender); keys = set()
         for entry in entries:
@@ -230,9 +256,17 @@ class Renderer:
         if self.cell is None:
             chat, user = self.chat.getCurrentChat(), self.chat.getCurrentUser()
             cell = ChatMessageCell(self.ctx, self.chat.getCurrentAccount(), True, self.res, self.provider); cell.onAttachedToWindow()
-            cell.setDelegate(self.delegate); cell.isChat = (chat is not None) or bool(self.opt.show_pm_sender)
-            cell.isBot = user is not None and bool(user.bot)
-            cell.isMegagroup = chat is not None and ChatObject.isChannel(chat) and bool(chat.megagroup); cell.drawingToBitmap = True
+            dcfg = self._active_dialog_cfg()
+            cell.setDelegate(self.delegate)
+            if dcfg is not None:
+                cell.isChat = (dcfg.chat_type == "group")
+                cell.isBot = False
+                cell.isMegagroup = (dcfg.chat_type == "group")
+            else:
+                cell.isChat = (chat is not None) or bool(self.opt.show_pm_sender)
+                cell.isBot = user is not None and bool(user.bot)
+                cell.isMegagroup = chat is not None and ChatObject.isChannel(chat) and bool(chat.megagroup)
+            cell.drawingToBitmap = True
             cell.setFullyDraw(True)
             self.receivers = tuple(r for r in (get_private_field(cell, name) for name in RECEIVERS) if r is not None)
             for receiver in self.receivers: receiver.setAllowLoadingOnAttachedOnly(False)
@@ -260,19 +294,27 @@ class Renderer:
         return tuple(slots)
     def draw_message(self, entry, width, screen_h, missing=None):
         msg, pos, opt = entry.msg, entry.pos, self.opt; cell = self.message_cell(); outgoing = bool(safe(msg.isOutOwner, False))
-        mkey = msg_key(msg); in_pm = self.chat.getCurrentChat() is None; hide_av = opt.anon_avatar and opt.style == 4
+        dcfg = self._active_dialog_cfg(); mkey = msg_key(msg)
+        in_pm = (dcfg.chat_type == "pm") if dcfg is not None else (self.chat.getCurrentChat() is None)
+        hide_av = opt.anon_avatar and opt.style == 4
         out_col = outgoing and self.show_out_sender(msg) and not hide_av
-        need_sender_avatar = out_col or (not outgoing and ((in_pm and opt.show_pm_sender) or (mkey in self.overridden)))
+        if dcfg is not None: need_sender_avatar = (not outgoing and dcfg.chat_type == "group")
+        else: need_sender_avatar = out_col or (not outgoing and ((in_pm and opt.show_pm_sender) or (mkey in self.overridden)))
         w = int(entry.width) if entry.width else width; cell_w = max(dp(120), w - dp(48)) if (pos is None and out_col) else w
         cell.setParentViewSize(width, screen_h); cell.setMessageObject(msg, entry.group, entry.bottom_near, entry.top_near, False)
         if entry.top_near and entry.group is None and bool(field(cell, "drawNameLayout")):
+            safe(lambda: set_private_field(cell, "drawNameLayout", False)); safe(lambda: set_private_field(cell, "nameLayout", None))
+            safe(lambda: set_private_field(cell, "namesOffset", Integer(0)))
+        if dcfg is not None and dcfg.chat_type == "pm" and bool(field(cell, "drawNameLayout")):
             safe(lambda: set_private_field(cell, "drawNameLayout", False)); safe(lambda: set_private_field(cell, "nameLayout", None))
             safe(lambda: set_private_field(cell, "namesOffset", Integer(0)))
         cell.measure(View.MeasureSpec.makeMeasureSpec(cell_w, EXACTLY), View.MeasureSpec.makeMeasureSpec(0, UNSPECIFIED))
         h = cell.getMeasuredHeight()
         if h <= 0: return None
         cell.layout(0, 0, cell_w, h)
-        if (need_sender_avatar or (not outgoing and getattr(msg, "customAvatarDrawable", None) is not None)) and not entry.bottom_near and not cell.isAvatarVisible:
+        if dcfg is not None and dcfg.chat_type == "pm":
+            cell.isAvatarVisible = False
+        elif (need_sender_avatar or (not outgoing and getattr(msg, "customAvatarDrawable", None) is not None)) and not entry.bottom_near and not cell.isAvatarVisible:
             cell.isAvatarVisible = True; safe(lambda: cell.setAvatar(msg))
         decor = self.decor_bottom(cell, entry.group, pos) if pos is not None else 0
         on_media = bool(safe(cell.shouldDrawTimeOnMedia, False)); rx = getattr(cell, "reactionsLayoutInBubble", None)
@@ -352,7 +394,10 @@ class Renderer:
                     right = min(w, max(right, pill_r + dp(4)))
                     if pill_b > h: h = pill_b
         pinned_bottom = bool(safe(cell.drawPinnedBottom, entry.bottom_near))
-        force_avatar = bool(getattr(msg, "forceAvatar", False)) or getattr(msg, "customAvatarDrawable", None) is not None
+        force_avatar = (
+            False if (dcfg is not None and dcfg.chat_type == "pm")
+            else (bool(getattr(msg, "forceAvatar", False)) or getattr(msg, "customAvatarDrawable", None) is not None)
+        )
         if out_col:
             if pos is not None:
                 corner_ok = bool(pos.flags & MessageObject.POSITION_FLAG_BOTTOM) and (
@@ -713,7 +758,48 @@ class Renderer:
         except Exception as e: warn("album compose", e)
         finally:
             for shot in shots: safe(shot.bmp.recycle)
+    def compose_dialog(self, pieces, wallpaper_bmp, collect_anim=False):
+        cfg = self._active_dialog_cfg()
+        try:
+            width, disp_h = self.surface()
+            placed, y, min_y, max_y = [], 0, 0, 0
+            for index, piece in enumerate(pieces):
+                top = y - piece.inset; min_y, max_y = min(min_y, top), max(max_y, top + piece.bmp.getHeight())
+                placed.append((piece, top)); y += piece.height + (dp(2) if index < len(pieces) - 1 else 0)
+            feed_pad = dp(10); feed_h = max(1, max_y - min_y) + feed_pad * 2
+            header_h = dp(56); pin_h = dp(48) if cfg.pin_enabled else 0; footer_h = dp(50)
+            screen_h = max(dp(480), disp_h - dp(32))
+            canvas_h, top_chrome_h, feed_view_h, feed_draw_y = compute_dialog_viewport(
+                feed_h, header_h, pin_h, footer_h, screen_h,
+                frame_mode=cfg.frame_mode, crop_top=cfg.crop_top, crop_bottom=cfg.crop_bottom,
+            )
+            final = new_bitmap(width, canvas_h); canvas = Canvas(final)
+            if self.opt.bg_type == 2 and self.opt.bg_color & 0xFF000000: canvas.drawColor(jint(self.opt.bg_color))
+            elif wallpaper_bmp is not None: tile_wallpaper(canvas, wallpaper_bmp, width, canvas_h, 0)
+            else: canvas.drawColor(jint(tcolor(Theme.key_chat_wallpaper, self.provider)))
+            clip_rect = (0, top_chrome_h, width, top_chrome_h + feed_view_h)
+            canvas.save()
+            canvas.clipRect(float(clip_rect[0]), float(clip_rect[1]), float(clip_rect[2]), float(clip_rect[3]))
+            geoms = []; anim_slots = []
+            for piece, top in placed:
+                dy = feed_draw_y + feed_pad + top - min_y
+                canvas.drawBitmap(piece.bmp, 0.0, float(dy), None)
+                if piece.geoms: geoms.extend(shift_geoms(piece.geoms, 0, dy))
+                if collect_anim and piece.anim_slots:
+                    anim_slots.extend(clip_and_shift_anim_slots(piece.anim_slots, 0, dy, clip_rect))
+            canvas.restore()
+            parts = safe(cfg.get_participants) if callable(getattr(cfg, "get_participants", None)) else None
+            av_cache = {}
+            draw_dialog_header(canvas, width, cfg, parts, self.chat, self.provider, self.chat.getCurrentAccount(), self.ctx, avatar_cache=av_cache)
+            if cfg.pin_enabled:
+                draw_pinned_bar(canvas, width, header_h, cfg, self.provider, self.ctx)
+            draw_dialog_footer(canvas, width, top_chrome_h + feed_view_h, cfg, self.provider, self.ctx)
+            return final, geoms, anim_slots
+        finally:
+            for piece in pieces: safe(piece.bmp.recycle)
     def compose(self, pieces, wallpaper_bmp, collect_anim=False):
+        if self._active_dialog_cfg() is not None and not self.collect:
+            return self.compose_dialog(pieces, wallpaper_bmp, collect_anim=collect_anim)
         try:
             left = min(piece.left for piece in pieces); right = max(piece.right for piece in pieces)
             if right <= left: left, right = 0, max(piece.bmp.getWidth() for piece in pieces)

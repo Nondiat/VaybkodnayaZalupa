@@ -1,15 +1,16 @@
-from src.env import (AT_MOST, AlertDialogBuilder, AndroidUtilities, ApplicationLoader, BulletinHelper, ButtonWithCounterView, CUSTOM_AVATAR_REQUEST, CUSTOM_FILE_REQUEST, CUSTOM_MEDIA_REQUEST, CUSTOM_ROUND_REQUEST, CUSTOM_STICKER_REQUEST, Color, EditTextBoldCursor, FileLoader, FrameLayout, Gravity, HorizontalScrollView, ImageLocation, ImageView, InputType, LaunchActivity, LayoutHelper, LinearLayout, MAX_CUSTOM_MEDIA, MediaDataController, MessageObject, MessagesController, OnClickListener, Runnable, ScaleStateListAnimator, ScrollView, TLRPC, TextUtils, Theme, TypedValue, UNSPECIFIED, UserConfig, UserObject, VIDEO_LIMIT, View, ViewGroup, _avatar_widget_classes, _custom_p_color, _focus_edit_dialog, _to_int, alpha, avatar_badge, background, dp, icon_res, is_action, jint, jlong, label, linear, os, plural, pressable, rounded, rounded_radii, run_on_ui_thread, safe, size_text, suppress, tcolor, threading, time, traceback, warn)
+from src.env import (AT_MOST, AlertDialogBuilder, AndroidUtilities, ApplicationLoader, BulletinHelper, ButtonWithCounterView, CUSTOM_AVATAR_REQUEST, CUSTOM_DIALOG_AVATAR_REQUEST, CUSTOM_FILE_REQUEST, CUSTOM_MEDIA_REQUEST, CUSTOM_ROUND_REQUEST, CUSTOM_STICKER_REQUEST, Color, EditTextBoldCursor, FileLoader, FrameLayout, Gravity, HorizontalScrollView, ImageLocation, ImageView, InputType, LaunchActivity, LayoutHelper, LinearLayout, MAX_CUSTOM_MEDIA, MediaDataController, MessageObject, MessagesController, OnClickListener, Runnable, ScaleStateListAnimator, ScrollView, TLRPC, TextUtils, Theme, TypedValue, UNSPECIFIED, UserConfig, UserObject, VIDEO_LIMIT, View, ViewGroup, _avatar_widget_classes, _custom_p_color, _focus_edit_dialog, _to_int, alpha, avatar_badge, background, dp, icon_res, is_action, jint, jlong, label, linear, os, plural, pressable, rounded, rounded_radii, run_on_ui_thread, safe, size_text, suppress, tcolor, threading, time, traceback, warn)
 from src.proxies import (Dismiss, Hold, LongClick, SimpleTextWatcher)
 from src.redactions import (msg_key, utf16)
 from src.anim import (detect_media_kind)
 from src.entities import (build_quote_reply_index, clone_reply_header, find_reply_target_key, normalize_entities)
 from src.peers import (cached_peer, peer_kind_and_id, peer_title, store_peer)
 from src.custom_media import (CustomMediaItem, CustomMsgItem, CustomParticipant, _custom_avatar_drawable, build_custom_messages, extract_custom_media_thumb, make_document_media_item, make_tg_sticker_media_item, make_voice_media_item, probe_custom_media)
+from src.dialog_chrome import (DialogChromeConfig, GROUP_STATUS_PRESETS, PM_STATUS_PRESETS)
 from src.redact_pane import (create_formatted_editor, show_choice_dialog, show_sheet_error, show_sheet_info)
 
 class CustomDialogBuilder:
     """Interactive builder for custom multi-person quote dialogs hosted directly inside Sheet for real-time rendering."""
-    def __init__(self, plugin, chat, initial_msgs=None, redactions=None):
+    def __init__(self, plugin, chat, initial_msgs=None, redactions=None, dialog_mode=False):
         self.plugin = plugin; self.chat = chat
         self.activity = safe(chat.getParentActivity) or LaunchActivity.instance or ApplicationLoader.applicationContext
         if self.activity is None: raise Exception("Нет активного экрана")
@@ -27,10 +28,16 @@ class CustomDialogBuilder:
         self.attach_badge = None; self.input_box = None; self.redact_btn = None; self.create_btn = None
         self.action_btn = None; self.action_icon = None; self.sticker_btn = None; self._text_watcher = None
         self._action_long_cb = None; self.voice_mode = "voice"
+        self.chrome_card = None; self.chrome_pm_btn = None; self.chrome_grp_btn = None
+        self.chrome_hdr_av = None; self.chrome_hdr_title = None; self.chrome_hdr_sub = None
+        self.chrome_pin_btn = None; self.chrome_draft_btn = None; self.chrome_frame_btn = None
         self.meta_lbl = None; self.avatar_cache = {}; self.thumb_cache = {}; self._avatar_wait_scheduled = set()
         self._next_p_uid = 900000001; self._next_m_uid = 1; self.participants = []; self.messages = []
         self.active_p_uid = None; self.draft_reply_uid = None; self.draft_media = []; self.draft_invert = False
         self.draft_entities = []; self._seed(initial_msgs, redactions=redactions)
+        self.dialog_cfg = DialogChromeConfig(enabled=bool(dialog_mode))
+        self.dialog_cfg.init_from_chat(chat, self.participants)
+        self.dialog_cfg.get_participants = lambda: self.participants
     def _error(self, msg): show_sheet_error(self.sheet, self.provider, msg)
     def _info(self, msg): show_sheet_info(self.sheet, self.provider, msg)
     def _relayout(self):
@@ -342,6 +349,50 @@ class CustomDialogBuilder:
         c_lbl = label(ctx, "Очистить", 12, self.danger, bold=True); clear_btn.addView(c_lbl, LayoutHelper.createLinear(-2, -2))
         self._clickable(clear_btn, lambda v: self.clear_messages()); self.clear_btn = (clear_btn, c_icon, c_lbl)
         top.addView(clear_btn, LayoutHelper.createLinear(-2, -2)); root.addView(top, LayoutHelper.createLinear(-1, -2, 0, 0, 0, 7))
+        # Custom Dialog Chrome card (visible in Dialog screenshot mode)
+        ccard = linear(ctx, vertical=True); ccard.setPadding(dp(10), dp(8), dp(10), dp(8))
+        ccard.setBackground(rounded(self.card_fill, 13))
+        crow1 = linear(ctx, gravity=Gravity.CENTER_VERTICAL)
+        seg = linear(ctx, gravity=Gravity.CENTER_VERTICAL); seg.setPadding(dp(2), dp(2), dp(2), dp(2))
+        seg.setBackground(rounded(self.surface, 10))
+        pm_b = label(ctx, "ЛС", 11.5, self.ink, bold=True); pm_b.setGravity(Gravity.CENTER); pm_b.setPadding(dp(9), dp(5), dp(9), dp(5))
+        grp_b = label(ctx, "Группа", 11.5, self.ink, bold=True); grp_b.setGravity(Gravity.CENTER); grp_b.setPadding(dp(9), dp(5), dp(9), dp(5))
+        self._clickable(pm_b, lambda v: self._set_chat_type("pm"))
+        self._clickable(grp_b, lambda v: self._set_chat_type("group"))
+        seg.addView(pm_b, LayoutHelper.createLinear(-2, -2)); seg.addView(grp_b, LayoutHelper.createLinear(-2, -2))
+        self.chrome_pm_btn = pm_b; self.chrome_grp_btn = grp_b
+        crow1.addView(seg, LayoutHelper.createLinear(-2, -2, Gravity.CENTER_VERTICAL, 0, 0, 8, 0))
+        hdr_btn = linear(ctx, gravity=Gravity.CENTER_VERTICAL); hdr_btn.setPadding(dp(8), dp(4), dp(8), dp(4))
+        hdr_btn.setBackground(pressable(self.surface, 10, alpha(self.accent, 0.20)))
+        hdr_av = FrameLayout(ctx); self.chrome_hdr_av = hdr_av
+        hdr_btn.addView(hdr_av, LayoutHelper.createLinear(22, 22, Gravity.CENTER_VERTICAL, 0, 0, 7, 0))
+        hdr_col = linear(ctx, vertical=True, gravity=Gravity.CENTER_VERTICAL)
+        hdr_t = label(ctx, "", 12, self.ink, bold=True); hdr_s = label(ctx, "", 10.5, alpha(self.ink, 0.58))
+        hdr_col.addView(hdr_t, LayoutHelper.createLinear(-1, -2)); hdr_col.addView(hdr_s, LayoutHelper.createLinear(-1, -2))
+        self.chrome_hdr_title = hdr_t; self.chrome_hdr_sub = hdr_s
+        hdr_btn.addView(hdr_col, LinearLayout.LayoutParams(0, -2, 1.0))
+        hdr_ed = ImageView(ctx); hdr_ed.setImageResource(icon_res("msg_edit")); hdr_ed.setColorFilter(int(self.accent))
+        hdr_btn.addView(hdr_ed, LayoutHelper.createLinear(13, 13, Gravity.CENTER_VERTICAL, 5, 0, 0, 0))
+        self._clickable(hdr_btn, lambda v: self.open_header_editor())
+        crow1.addView(hdr_btn, LinearLayout.LayoutParams(0, -2, 1.0))
+        ccard.addView(crow1, LayoutHelper.createLinear(-1, -2, 0, 0, 0, 6))
+        crow2 = linear(ctx, gravity=Gravity.CENTER_VERTICAL)
+        def _mk_chip(text, cb):
+            ch = label(ctx, text, 11.5, self.ink, bold=True); ch.setGravity(Gravity.CENTER)
+            ch.setPadding(dp(7), dp(6), dp(7), dp(6)); ch.setBackground(pressable(self.surface, 10, alpha(self.accent, 0.22)))
+            self._clickable(ch, cb); return ch
+        self.chrome_pin_btn = _mk_chip("📌 Закреп", lambda v: self.open_pin_editor())
+        self.chrome_draft_btn = _mk_chip("✏️ Черновик", lambda v: self.open_draft_editor())
+        self.chrome_frame_btn = _mk_chip("↕ Экран", lambda v: self.open_frame_menu())
+        crow2.addView(self.chrome_pin_btn, LinearLayout.LayoutParams(0, -2, 1.0))
+        lp_d = LinearLayout.LayoutParams(0, -2, 1.0); lp_d.leftMargin = dp(6)
+        crow2.addView(self.chrome_draft_btn, lp_d)
+        lp_f = LinearLayout.LayoutParams(0, -2, 1.0); lp_f.leftMargin = dp(6)
+        crow2.addView(self.chrome_frame_btn, lp_f)
+        ccard.addView(crow2, LayoutHelper.createLinear(-1, -2))
+        ccard.setVisibility(View.VISIBLE if self.dialog_cfg.enabled else View.GONE)
+        self.chrome_card = ccard
+        root.addView(ccard, LayoutHelper.createLinear(-1, -2, 0, 0, 0, 8))
         p_scroll = HorizontalScrollView(ctx); p_scroll.setHorizontalScrollBarEnabled(False)
         p_scroll.setOverScrollMode(View.OVER_SCROLL_NEVER); self.participants_row = linear(ctx, gravity=Gravity.CENTER_VERTICAL)
         p_scroll.addView(self.participants_row, LayoutHelper.createFrame(-2, -2))
@@ -477,8 +528,224 @@ class CustomDialogBuilder:
         self._info("Режим кружка 🎥" if self.voice_mode == "round" else "Режим голосового 🎤")
         return True
     def refresh_all(self, scroll_end=False):
-        self.refresh_meta(); self.refresh_participants(); self.refresh_composer_meta(); self.refresh_messages(scroll_end=scroll_end)
+        self.refresh_meta(); self.refresh_chrome_card(); self.refresh_participants(); self.refresh_composer_meta(); self.refresh_messages(scroll_end=scroll_end)
         self.refresh_media_strip(); self.refresh_reply_bar(); self._sync_send_button()
+    def _set_chat_type(self, chat_type):
+        if self.dialog_cfg.chat_type == chat_type: return
+        self.dialog_cfg.chat_type = chat_type
+        if not self.dialog_cfg.status_manual: self.dialog_cfg.status = ""
+        self.notify_changed()
+    def refresh_chrome_card(self):
+        if self.chrome_card is None: return
+        cfg = self.dialog_cfg
+        self.chrome_card.setVisibility(View.VISIBLE if cfg.enabled else View.GONE)
+        if not cfg.enabled: return
+        is_grp = (cfg.chat_type == "group")
+        if self.chrome_pm_btn is not None:
+            self.chrome_pm_btn.setBackground(rounded(0 if is_grp else self.accent, 8))
+            self.chrome_pm_btn.setTextColor(alpha(self.ink, 0.72) if is_grp else self.btn_ink)
+        if self.chrome_grp_btn is not None:
+            self.chrome_grp_btn.setBackground(rounded(self.accent if is_grp else 0, 8))
+            self.chrome_grp_btn.setTextColor(self.btn_ink if is_grp else alpha(self.ink, 0.72))
+        title_s = cfg.effective_title(self.participants, self.chat)
+        sub_s = cfg.effective_status(self.participants, self.chat)
+        if self.chrome_hdr_title is not None: self.chrome_hdr_title.setText(title_s)
+        if self.chrome_hdr_sub is not None: self.chrome_hdr_sub.setText(sub_s or "Без статуса")
+        if self.chrome_hdr_av is not None:
+            self.chrome_hdr_av.removeAllViews()
+            av_path, av_peer, av_name, av_seed = cfg.effective_avatar(self.participants, self.chat)
+            fake_p = CustomParticipant(0, "chat" if is_grp else "user", av_seed, av_name, out=False, peer_obj=av_peer, avatar_path=av_path or None)
+            self.chrome_hdr_av.addView(self._participant_avatar_view(fake_p, 22, 10), LayoutHelper.createFrame(-1, -1))
+        if self.chrome_pin_btn is not None:
+            if cfg.pin_enabled:
+                ptxt = f"📌 Закреп #{cfg.pin_index}" if (cfg.pin_count > 1 or cfg.pin_index > 1) else "📌 Закреп"
+                self.chrome_pin_btn.setText(ptxt)
+                self.chrome_pin_btn.setBackground(pressable(alpha(self.accent, 0.22), 10, alpha(self.accent, 0.30)))
+                self.chrome_pin_btn.setTextColor(self.accent)
+            else:
+                self.chrome_pin_btn.setText("📌 Закреп")
+                self.chrome_pin_btn.setBackground(pressable(self.surface, 10, alpha(self.accent, 0.22)))
+                self.chrome_pin_btn.setTextColor(self.ink)
+        if self.chrome_draft_btn is not None:
+            has_d = bool(str(cfg.draft_text or "").strip())
+            self.chrome_draft_btn.setText("✏️ Ввод ✓" if has_d else "✏️ Черновик")
+            self.chrome_draft_btn.setBackground(pressable(alpha(self.accent, 0.22) if has_d else self.surface, 10, alpha(self.accent, 0.30)))
+            self.chrome_draft_btn.setTextColor(self.accent if has_d else self.ink)
+        if self.chrome_frame_btn is not None:
+            self.chrome_frame_btn.setText(f"↕ {cfg.frame_label()}")
+            is_c = cfg.frame_mode != "screen"
+            self.chrome_frame_btn.setBackground(pressable(alpha(self.accent, 0.20) if is_c else self.surface, 10, alpha(self.accent, 0.30)))
+            self.chrome_frame_btn.setTextColor(self.accent if is_c else self.ink)
+    def open_header_editor(self):
+        cfg = self.dialog_cfg; is_grp = (cfg.chat_type == "group")
+        cur_t = cfg.effective_title(self.participants, self.chat)
+        cur_s = cfg.effective_status(self.participants, self.chat)
+        options = [
+            ("type", f"Тип: {'Группа → переключить на ЛС' if is_grp else 'ЛС → переключить на Группу'}", ("msg_groups" if is_grp else "msg_contacts_name",)),
+            ("title", f"Название: {cur_t[:28]}", ("msg_edit",)),
+            ("status", f"Статус: {(cur_s or 'скрыт')[:28]}", ("msg_contacts_time",)),
+            ("avatar", "Аватар шапки", ("msg_photos",)),
+        ]
+        if is_grp:
+            mc = cfg.members_count or max(2, len(self.participants))
+            options.append(("members", f"Участники / онлайн ({mc} / {cfg.online_count})", ("msg_groups",)))
+        def chosen(act):
+            if act == "type":
+                self._set_chat_type("pm" if is_grp else "group")
+            elif act == "title":
+                def on_t(val):
+                    cfg.title = val.strip(); cfg.title_manual = bool(cfg.title); self.notify_changed()
+                self._prompt_input("Название чата", cur_t, "Имя или название группы...", on_t, allow_empty=True)
+            elif act == "status":
+                self.open_status_editor()
+            elif act == "avatar":
+                self.open_header_avatar_menu()
+            elif act == "members":
+                cur_m = f"{cfg.members_count or max(2, len(self.participants))}" + (f", {cfg.online_count}" if cfg.online_count else "")
+                def on_m(val):
+                    parts = [x.strip() for x in str(val or "").replace("/", ",").split(",") if x.strip()]
+                    if parts:
+                        cfg.members_count = max(1, _to_int(parts[0], cfg.members_count or 2))
+                        cfg.online_count = max(0, _to_int(parts[1], 0)) if len(parts) > 1 else 0
+                        cfg.status_manual = False; self.notify_changed()
+                self._prompt_input("Участники и онлайн", cur_m, "Напр.: 128, 14 (всего, в сети)", on_m)
+        show_choice_dialog(self.activity, self.provider, "Шапка диалога", options, chosen)
+    def open_status_editor(self):
+        cfg = self.dialog_cfg
+        presets = GROUP_STATUS_PRESETS if cfg.chat_type == "group" else PM_STATUS_PRESETS
+        options = [(f"p:{i}", txt, ("msg_contacts_time",)) for i, txt in enumerate(presets)]
+        options.append(("custom", "Ввести свой текст...", ("msg_edit",)))
+        options.append(("hide", "Скрыть статус", ("msg_delete",)))
+        def chosen(act):
+            if act == "custom":
+                def on_s(val):
+                    cfg.status = val.strip(); cfg.status_manual = True; self.notify_changed()
+                self._prompt_input("Статус в шапке", cfg.effective_status(self.participants, self.chat), "Любой статус...", on_s, allow_empty=True)
+            elif act == "hide":
+                cfg.status = ""; cfg.status_manual = True; self.notify_changed()
+            elif act.startswith("p:"):
+                idx = _to_int(act.split(":", 1)[1], 0)
+                if cfg.chat_type == "group" and idx == 0:
+                    cfg.status = ""; cfg.status_manual = False
+                else:
+                    cfg.status = presets[idx]; cfg.status_manual = True
+                self.notify_changed()
+        show_choice_dialog(self.activity, self.provider, "Статус в шапке", options, chosen)
+    def open_header_avatar_menu(self):
+        cfg = self.dialog_cfg
+        options = [
+            ("tg", "Выбрать профиль / чат Telegram", ("msg_contacts_name",)),
+            ("part", "Взять у участника диалога", ("msg_groups", "msg_openprofile")),
+            ("gallery", "Выбрать фото из галереи", ("msg_photos",)),
+            ("auto", "Авто (как у чата / собеседника)", ("msg_reset", "msg_edit")),
+            ("monogram", "Только буква (без фото)", ("msg_delete",)),
+        ]
+        def chosen(act):
+            if act == "tg":
+                def on_tg(obj, _q):
+                    cfg.avatar_peer = obj; cfg.avatar_path = ""; cfg.avatar_manual = True
+                    run_on_ui_thread(self.notify_changed)
+                self.plugin.open_peer_picker(self.activity, self.provider, "Аватар шапки", self.account, sheet=self.sheet, on_picked=on_tg)
+            elif act == "part":
+                p_opts = [(str(p.uid), p.name, ("msg_contacts_name",)) for p in self.participants]
+                def on_p(uid_s):
+                    p = self._find_p(_to_int(uid_s, 0))
+                    if p is not None:
+                        cfg.avatar_path = str(getattr(p, "avatar_path", "") or "")
+                        cfg.avatar_peer = getattr(p, "peer_obj", None)
+                        cfg.avatar_manual = True; self.notify_changed()
+                show_choice_dialog(self.activity, self.provider, "Аватар участника", p_opts, on_p)
+            elif act == "gallery":
+                def on_path(path):
+                    cfg.avatar_path = path; cfg.avatar_peer = None; cfg.avatar_manual = True
+                    self.avatar_cache.pop(path, None); run_on_ui_thread(self.notify_changed)
+                self.plugin.refs["custom_dialog_avatar_cb"] = on_path
+                self.plugin.open_image_picker(CUSTOM_DIALOG_AVATAR_REQUEST, allow_video=False)
+            elif act == "auto":
+                cfg.avatar_path = ""; cfg.avatar_peer = None; cfg.avatar_manual = False
+                cfg.init_from_chat(self.chat, self.participants); self.notify_changed()
+            elif act == "monogram":
+                cfg.avatar_path = ""; cfg.avatar_peer = None; cfg.avatar_manual = True; self.notify_changed()
+        show_choice_dialog(self.activity, self.provider, "Аватар шапки", options, chosen)
+    def open_pin_editor(self):
+        cfg = self.dialog_cfg
+        prev_txt = (cfg.pin_text or "").replace("\n", " ").strip()
+        options = [
+            ("toggle", "Выключить закреплённое сообщение" if cfg.pin_enabled else "Включить закреплённое сообщение", ("msg_pin",)),
+            ("pick_msg", "Выбрать сообщение из диалога", ("msg_discussion", "msg_reply")),
+            ("text", f"Текст закрепа: {(prev_txt or 'не задан')[:26]}", ("msg_edit",)),
+            ("count", f"Количество закрепов: {cfg.pin_count} (показывается #{cfg.pin_index})", ("msg_list", "msg_pin")),
+        ]
+        if cfg.pin_count >= 2:
+            options.append(("index", f"Порядковый номер: #{cfg.pin_index} из {cfg.pin_count}", ("msg_contacts_time", "msg_pin")))
+        def chosen(act):
+            if act == "toggle":
+                cfg.pin_enabled = not cfg.pin_enabled
+                if cfg.pin_enabled and not cfg.pin_text and self.messages:
+                    last_m = self.messages[-1]
+                    cfg.pin_text = (last_m.text or "").strip() or ("Медиа" if last_m.media else "Сообщение")
+                self.notify_changed()
+            elif act == "pick_msg":
+                if not self.messages: return self._error("Сначала добавьте хотя бы одно сообщение")
+                m_opts = []
+                for idx_m, m in enumerate(self.messages):
+                    p = self._find_p(m.participant_uid); pn = p.name if p is not None else "Участник"
+                    mt = (m.text or "").replace("\n", " ").strip() or ("📎 Медиа" if m.media else "Сообщение")
+                    m_opts.append((str(idx_m), f"{pn}: {mt[:34]}", ("msg_pin",)))
+                def on_m(idx_s):
+                    im = _to_int(idx_s, -1)
+                    if 0 <= im < len(self.messages):
+                        m = self.messages[im]
+                        cfg.pin_text = (m.text or "").replace("\n", " ").strip() or ("Медиа" if m.media else "Сообщение")
+                        cfg.pin_enabled = True; self.notify_changed()
+                show_choice_dialog(self.activity, self.provider, "Закрепить сообщение", m_opts, on_m)
+            elif act == "text":
+                def on_pt(val):
+                    cfg.pin_text = val.strip(); cfg.pin_enabled = True; self.notify_changed()
+                self._prompt_input("Текст закреплённого сообщения", cfg.pin_text, "Текст в плашке закрепа...", on_pt)
+            elif act == "count":
+                c_opts = [
+                    ("1", "1 (одиночное закреплённое сообщение)", ("msg_pin",)),
+                    ("2", "2 закреплённых (покажет #2)", ("msg_pin",)),
+                    ("3", "3 закреплённых (покажет #3)", ("msg_pin",)),
+                    ("5", "5 закреплённых (покажет #5)", ("msg_pin",)),
+                    ("custom", "Указать своё количество (1–99)...", ("msg_edit",)),
+                ]
+                def on_c(v):
+                    if v == "custom":
+                        def on_num(raw):
+                            n = _to_int(str(raw or "").strip(), 0)
+                            if n < 1 or n > 99: return self._error("Укажите число от 1 до 99")
+                            cfg.set_pin_count(n); cfg.pin_enabled = True; self.notify_changed()
+                        self._prompt_input("Количество закреплённых", str(cfg.pin_count), "Число от 1 до 99...", on_num)
+                    else:
+                        cfg.set_pin_count(_to_int(v, 1)); cfg.pin_enabled = True; self.notify_changed()
+                show_choice_dialog(self.activity, self.provider, "Сколько закреплено", c_opts, on_c)
+            elif act == "index":
+                def on_idx(raw):
+                    n = _to_int(str(raw or "").strip(), 0)
+                    if n < 1 or n > cfg.pin_count: return self._error(f"Укажите номер от 1 до {cfg.pin_count}")
+                    cfg.pin_index = n; cfg.pin_enabled = True; self.notify_changed()
+                self._prompt_input(f"Номер закреплённого (1–{cfg.pin_count})", str(cfg.pin_index), f"От 1 до {cfg.pin_count}...", on_idx)
+        show_choice_dialog(self.activity, self.provider, "Закреплённое сообщение", options, chosen)
+    def open_draft_editor(self):
+        cfg = self.dialog_cfg
+        def on_d(val):
+            cfg.draft_text = str(val or "").strip(); self.notify_changed()
+        self._prompt_input("Черновик в нижней панели", cfg.draft_text, "Пусто = «Сообщение» + скрепка и микрофон", on_d, allow_empty=True)
+    def open_frame_menu(self):
+        cfg = self.dialog_cfg
+        options = [
+            ("screen", "📱 Экран телефона" + (" ✓" if cfg.frame_mode == "screen" else ""), ("msg_screencast",)),
+            ("full", "📜 Вся длина (все сообщения)" + (" ✓" if cfg.frame_mode == "full" else ""), ("msg_list", "msg_photos")),
+            ("custom", "↕ Настроить границы вручную..." + (" ✓" if cfg.frame_mode == "custom" else ""), ("msg_photo_crop", "msg_edit")),
+        ]
+        def chosen(act):
+            if act == "custom":
+                if self.host_sheet is not None: self.host_sheet.open_dialog_crop()
+            else:
+                cfg.frame_mode = act; self.notify_changed()
+        show_choice_dialog(self.activity, self.provider, "Длина скриншота", options, chosen)
     def refresh_meta(self):
         if self.meta_lbl is not None:
             pc = len(self.participants); mc = len(self.messages)

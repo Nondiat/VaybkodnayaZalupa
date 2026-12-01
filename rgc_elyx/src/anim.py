@@ -331,16 +331,23 @@ def draw_anim_slots(canvas, bmp, slots, cursors, t_ms, opt, frame_map=None, clam
         cur = cursors.get(slot.media_path); img = cur.frame_at(slot_t, clamp=clamp) if cur is not None else None
         mask_cfg = DEFAULT_MASK if getattr(slot, "is_media", False) else opt.mask
         fit_mode = getattr(slot, "fit_mode", "fill")
+        clip_rect = getattr(slot, "clip_rect", None)
         draw_mask(canvas, bmp, slot.bounds, 5, None, circle=slot.circle, radius=slot.radius,
                   bg=slot.bg, shape=slot.shape, cfg=mask_cfg, img=img, src_rect=slot.src_rect,
-                  erase_bounds=False, draw_image=True, fit_mode=fit_mode)
+                  erase_bounds=False, draw_image=True, fit_mode=fit_mode, clip_rect=clip_rect)
         ov = getattr(slot, "overlay_bmp", None)
         if ov is not None:
             ox, oy, ow, oh, obmp = ov
             if obmp is not None and not safe(obmp.isRecycled, True) and ow > 0 and oh > 0:
                 if ov_paint is None:
                     ov_paint = Paint(Paint.ANTI_ALIAS_FLAG); ov_paint.setFilterBitmap(True)
-                canvas.drawBitmap(obmp, None, RectF(float(ox), float(oy), float(ox + ow), float(oy + oh)), ov_paint)
+                if clip_rect is not None:
+                    canvas.save()
+                    canvas.clipRect(float(clip_rect[0]), float(clip_rect[1]), float(clip_rect[2]), float(clip_rect[3]))
+                    canvas.drawBitmap(obmp, None, RectF(float(ox), float(oy), float(ox + ow), float(oy + oh)), ov_paint)
+                    canvas.restore()
+                else:
+                    canvas.drawBitmap(obmp, None, RectF(float(ox), float(oy), float(ox + ow), float(oy + oh)), ov_paint)
 
 def make_scaled_anim_plan(plan, max_side=720):
     """Create a lightweight pre-scaled copy of an AnimPlan for smooth interactive frame scrubbing."""

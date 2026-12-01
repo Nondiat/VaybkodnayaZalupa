@@ -336,7 +336,7 @@ class Prefs:
             self.num("mask_image_span", 0, 0, len(MASK_SPAN_MODES) - 1),
         )
     def mask_state(self): return mask_key(self.choice("anonymize_style"), self.mask_cfg())
-    def options(self, logo, sticker=False):
+    def options(self, logo, sticker=False, dialog_cfg=None):
         flag = self.flag; nick = flag("anonymize_nickname")
         return SimpleNamespace(
             sticker=sticker,
@@ -362,5 +362,6 @@ class Prefs:
             quality=self.num("jpeg_quality", 92, 40, 100),
             corner=self.num("corner_radius", 0, 0, 48),
             watermark=Watermark(self, logo),
+            dialog_cfg=dialog_cfg,
         )
 

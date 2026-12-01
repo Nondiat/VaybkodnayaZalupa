@@ -1,17 +1,21 @@
-from src.env import (ANIM_MAX_MS, AlertDialogBuilder, AndroidUtilities, ArrayList, Bitmap, BmpRef, BottomSheet, BulletinFactory, BulletinHelper, ButtonWithCounterView, Canvas, Color, CubicBezierInterpolator, DecelerateInterpolator, EXACTLY, FrameLayout, Gravity, HorizontalScrollView, ImageView, LayoutHelper, LinearLayout, MediaController, MessagesController, OnClickListener, PLUGINS_QUEUE, PREVIEW_SHARE, Paint, PhotoViewer, PorterDuff, PorterDuffXfermode, R, RadialProgressView, Rect, Runnable, ScaleStateListAnimator, ScrollView, SeekBarView, SimpleNamespace, TOGGLES, TextUtils, Theme, UNSPECIFIED, UniversalView, UniversalViewDelegate, VIDEO_FPS, View, WindowManager, _to_int, alpha, cap_preview, checker, dp, encode_bitmap, haptic, icon_res, jint, jlong, label, linear, mask_key, new_bitmap, os, plural, pressable, round_bitmap, rounded, run_on_queue, run_on_ui_thread, safe, set_private_field, size_text, tcolor, threading, time, toast, traceback, warn)
+from src.env import (ANIM_MAX_MS, AlertDialogBuilder, AndroidUtilities, ArrayList, Bitmap, BmpRef, BottomSheet, BulletinFactory, BulletinHelper, ButtonWithCounterView, CUSTOM_DIALOG_AVATAR_REQUEST, Canvas, Color, CubicBezierInterpolator, DecelerateInterpolator, EXACTLY, FrameLayout, Gravity, HorizontalScrollView, ImageView, LayoutHelper, LinearLayout, MediaController, MessagesController, OnClickListener, PLUGINS_QUEUE, PREVIEW_SHARE, Paint, PhotoViewer, PorterDuff, PorterDuffXfermode, R, RadialProgressView, Rect, Runnable, ScaleStateListAnimator, ScrollView, SeekBarView, SimpleNamespace, TOGGLES, TextUtils, Theme, UNSPECIFIED, UniversalView, UniversalViewDelegate, VIDEO_FPS, View, WindowManager, _to_int, alpha, cap_preview, checker, dp, encode_bitmap, haptic, icon_res, jint, jlong, label, linear, mask_key, new_bitmap, os, plural, pressable, round_bitmap, rounded, run_on_queue, run_on_ui_thread, safe, set_private_field, size_text, tcolor, threading, time, toast, traceback, warn)
 from src.proxies import (Dismiss, GlobalLayout, Hold, HoldSeek, SheetDelegate, Slider)
 from src.redactions import (Redactions, msg_key)
 from src.masks import (scale_anim_slots)
 from src.anim import (AnimCursor, _plan_duration_fps, detect_media_kind, draw_anim_slots, make_scaled_anim_plan, recycle_anim_plan_overlays, render_plan_bitmap_at)
 from src.peers import (peer_title)
+from src.dialog_chrome import (DialogChromeConfig, GROUP_STATUS_PRESETS, PM_STATUS_PRESETS, open_dialog_crop_picker)
 from src.redact_pane import (RedactPane, show_choice_dialog, show_sheet_error)
 from src.custom_dialog import (CustomDialogBuilder)
 
 class Sheet:
-    def __init__(self, plugin, chat, msgs, reply_to, open_redact=False, on_close=None, custom_builder=None):
+    def __init__(self, plugin, chat, msgs, reply_to, open_redact=False, on_close=None, custom_builder=None, dialog_mode=False):
         self.plugin, self.chat, self.msgs, self.reply_to = plugin, chat, msgs, reply_to; self.orig_msgs = list(msgs or [])
         self.open_redact_on_show = open_redact; self.on_close_cb = on_close; self.custom_builder = custom_builder; self.custom_tab = 0
-        self.tab_buttons = (); self.content_box = None; self.header_box = None; self.header_title = None
+        self.dialog_cfg = (custom_builder.dialog_cfg if custom_builder is not None
+                           else DialogChromeConfig(enabled=bool(dialog_mode)).init_from_chat(chat))
+        self.tab_buttons = (); self.mode_switch_btns = (); self.dialog_bar = None; self.dialog_bar_btns = ()
+        self.content_box = None; self.header_box = None; self.header_title = None
         self.tabs_box = None; self.builder_holder = None; self.builder_box = None; self.export_box = None
         self.custom_chip = None; self.preview_anim_bar = None; self.mode_pill = None; self.frame_pill = None
         self.anim_chip = None; self.frame_chip = None; self.frame_ms = 0; self.slot_frames = {}
@@ -27,6 +31,171 @@ class Sheet:
         self.applied = self.toggle_state(); self.applied_mask = self.plugin.prefs.mask_state()
         self.ink = self.color(Theme.key_dialogTextBlack)
         self.surface = alpha(self.ink, 0.05 if AndroidUtilities.isDarkColor(self.ink) else 0.08)
+    def active_dialog_cfg(self):
+        return self.dialog_cfg if (self.dialog_cfg is not None and self.dialog_cfg.enabled) else None
+    def _sheet_title(self):
+        is_dlg = bool(self.dialog_cfg is not None and self.dialog_cfg.enabled)
+        if self.custom_builder is not None:
+            if is_dlg: return "Кастом диалог" if self.custom_tab == 0 else "Экспорт диалога"
+            return "Кастом цитата" if self.custom_tab == 0 else "Экспорт цитаты"
+        return "Скриншот диалога" if is_dlg else "Цитата"
+    def toggle_dialog_mode(self, enabled, view=None):
+        if self.busy or self.dialog_cfg is None or bool(enabled) == bool(self.dialog_cfg.enabled): return
+        if view is not None: haptic(view)
+        self.dialog_cfg.enabled = bool(enabled)
+        if self.custom_builder is not None:
+            self.custom_builder.refresh_chrome_card()
+            self._sync_custom_scroll_height()
+        if self.msgs: self.start_render()
+        else: self.sync()
+    def open_dialog_crop(self):
+        if self.busy or self.sheet is None or self.dialog_cfg is None: return
+        if not self.msgs: return show_sheet_error(self.sheet, self.provider, "Добавьте хотя бы одно сообщение")
+        dlg = AlertDialogBuilder(self.activity, AlertDialogBuilder.ALERT_TYPE_SPINNER, resources_provider=self.provider)
+        dlg.set_title("Подготовка ленты..."); dlg.show()
+        msgs, chat, snap = list(self.msgs), self.chat, self.redactions.copy()
+        need_p, dcfg = not self.preloaded, self.dialog_cfg
+        def task():
+            feed = err = None
+            try:
+                raw_feed = self.plugin.render_dialog_feed(msgs, chat, redactions=snap, need_preload=need_p, dialog_cfg=dcfg)
+                if raw_feed is None: err = "Не удалось построить ленту"
+                else:
+                    feed = cap_preview(raw_feed, limit=1280)
+                    if feed is not raw_feed: safe(raw_feed.recycle)
+            except Exception as e:
+                warn("dialog crop feed", traceback.format_exc()); err = str(e)[:80]
+            def show_ui():
+                safe(dlg.dismiss)
+                if self.sheet is None:
+                    if feed is not None: safe(feed.recycle)
+                    return
+                if err or feed is None: return show_sheet_error(self.sheet, self.provider, err or "Ошибка ленты")
+                parts = self.custom_builder.participants if self.custom_builder is not None else None
+                def on_apply(mode, ct, cb):
+                    self.dialog_cfg.frame_mode = mode; self.dialog_cfg.crop_top = float(ct); self.dialog_cfg.crop_bottom = float(cb)
+                    if self.custom_builder is not None: self.custom_builder.refresh_chrome_card()
+                    self.start_render()
+                open_dialog_crop_picker(self.activity, self.provider, feed, self.dialog_cfg, parts, self.chat, on_apply=on_apply)
+            run_on_ui_thread(show_ui)
+        run_on_queue(task, PLUGINS_QUEUE)
+    def open_dialog_chrome_quick_menu(self):
+        if self.dialog_cfg is None: return
+        if self.custom_builder is not None:
+            options = (
+                ("hdr", "Шапка (ЛС/Группа, имя, статус, аватар)", ("msg_edit",)),
+                ("pin", "Закреплённое сообщение (#N)", ("msg_pin",)),
+                ("draft", "Текст черновика в нижней панели", ("msg_discussion", "msg_edit")),
+                ("crop", "Настроить границы скриншота...", ("msg_photo_crop", "msg_screencast")),
+            )
+            def chosen(act):
+                if act == "hdr": self.custom_builder.open_header_editor()
+                elif act == "pin": self.custom_builder.open_pin_editor()
+                elif act == "draft": self.custom_builder.open_draft_editor()
+                elif act == "crop": self.open_dialog_crop()
+            return show_choice_dialog(self.activity, self.provider, "Настройки диалога", options, chosen)
+        cfg = self.dialog_cfg; is_grp = (cfg.chat_type == "group")
+        cur_t = cfg.effective_title(None, self.chat); cur_s = cfg.effective_status(None, self.chat)
+        pin_s = (f"Вкл (#{cfg.pin_index}/{cfg.pin_count})" if cfg.pin_enabled else "Выкл")
+        options = [
+            ("type", f"Тип: {'Группа → ЛС' if is_grp else 'ЛС → Группа'}", ("msg_groups" if is_grp else "msg_contacts_name",)),
+            ("title", f"Название: {cur_t[:26]}", ("msg_edit",)),
+            ("status", f"Статус: {(cur_s or 'скрыт')[:26]}", ("msg_contacts_time",)),
+            ("avatar", "Аватар шапки", ("msg_photos",)),
+            ("pin", f"Закреплённое сообщение: {pin_s}", ("msg_pin",)),
+            ("draft", f"Черновик: {(cfg.draft_text or 'пусто')[:24]}", ("msg_discussion", "msg_edit")),
+        ]
+        def apply_rerender():
+            if self.msgs: self.start_render()
+            else: self.sync()
+        def chosen(act):
+            if act == "type":
+                cfg.chat_type = "pm" if is_grp else "group"
+                if not cfg.status_manual: cfg.status = ""
+                apply_rerender()
+            elif act == "title":
+                self.plugin._prompt_text(
+                    self.activity, self.provider, "Название в шапке", cur_t,
+                    lambda v: (setattr(cfg, "title", v), setattr(cfg, "title_manual", bool(v)), apply_rerender()),
+                )
+            elif act == "status":
+                presets = GROUP_STATUS_PRESETS if cfg.chat_type == "group" else PM_STATUS_PRESETS
+                s_opts = [(f"p:{i}", txt, ("msg_contacts_time",)) for i, txt in enumerate(presets)]
+                s_opts += [("custom", "Ввести свой текст...", ("msg_edit",)), ("hide", "Скрыть статус", ("msg_delete",))]
+                def on_s(sa):
+                    if sa == "custom":
+                        self.plugin._prompt_text(
+                            self.activity, self.provider, "Статус в шапке", cur_s,
+                            lambda v: (setattr(cfg, "status", v), setattr(cfg, "status_manual", True), apply_rerender()),
+                        )
+                    elif sa == "hide":
+                        cfg.status = ""; cfg.status_manual = True; apply_rerender()
+                    elif sa.startswith("p:"):
+                        idx = _to_int(sa.split(":", 1)[1], 0)
+                        if cfg.chat_type == "group" and idx == 0: cfg.status = ""; cfg.status_manual = False
+                        else: cfg.status = presets[idx]; cfg.status_manual = True
+                        apply_rerender()
+                show_choice_dialog(self.activity, self.provider, "Статус в шапке", s_opts, on_s)
+            elif act == "avatar":
+                av_opts = (
+                    ("tg", "Выбрать профиль / чат Telegram", ("msg_contacts_name",)),
+                    ("gallery", "Выбрать фото из галереи", ("msg_photos",)),
+                    ("auto", "Авто (как у текущего чата)", ("msg_reset", "msg_edit")),
+                )
+                def on_av(aa):
+                    if aa == "tg":
+                        self.plugin.open_peer_picker(
+                            self.activity, self.provider, "Аватар шапки", self.account, sheet=self.sheet,
+                            on_picked=lambda o, _q: (setattr(cfg, "avatar_peer", o), setattr(cfg, "avatar_path", ""),
+                                                     setattr(cfg, "avatar_manual", True), run_on_ui_thread(apply_rerender)),
+                        )
+                    elif aa == "gallery":
+                        self.plugin.refs["custom_dialog_avatar_cb"] = lambda path: (
+                            setattr(cfg, "avatar_path", path), setattr(cfg, "avatar_peer", None),
+                            setattr(cfg, "avatar_manual", True), run_on_ui_thread(apply_rerender))
+                        self.plugin.open_image_picker(CUSTOM_DIALOG_AVATAR_REQUEST, allow_video=False)
+                    elif aa == "auto":
+                        cfg.avatar_path = ""; cfg.avatar_peer = None; cfg.avatar_manual = False
+                        cfg.init_from_chat(self.chat); apply_rerender()
+                show_choice_dialog(self.activity, self.provider, "Аватар шапки", av_opts, on_av)
+            elif act == "pin":
+                p_opts = [
+                    ("toggle", "Выключить закреп" if cfg.pin_enabled else "Включить закреп", ("msg_pin",)),
+                    ("text", f"Текст: {(cfg.pin_text or 'не задан')[:26]}", ("msg_edit",)),
+                    ("count", f"Количество закрепов: {cfg.pin_count} (#{cfg.pin_index})", ("msg_list", "msg_pin")),
+                ]
+                if cfg.pin_count >= 2:
+                    p_opts.append(("index", f"Порядковый номер: #{cfg.pin_index}", ("msg_contacts_time", "msg_pin")))
+                def on_p(pa):
+                    if pa == "toggle":
+                        cfg.pin_enabled = not cfg.pin_enabled
+                        if cfg.pin_enabled and not cfg.pin_text and self.msgs:
+                            raw = str(getattr(getattr(self.msgs[-1], "messageOwner", None), "message", "") or "").strip()
+                            cfg.pin_text = raw or "Сообщение"
+                        apply_rerender()
+                    elif pa == "text":
+                        self.plugin._prompt_text(
+                            self.activity, self.provider, "Текст закреплённого сообщения", cfg.pin_text,
+                            lambda v: (setattr(cfg, "pin_text", v), setattr(cfg, "pin_enabled", True), apply_rerender()),
+                        )
+                    elif pa == "count":
+                        self.plugin._prompt_text(
+                            self.activity, self.provider, "Количество закрепов (1–99)", str(cfg.pin_count),
+                            lambda v: (cfg.set_pin_count(_to_int(v, 1)), setattr(cfg, "pin_enabled", True), apply_rerender()),
+                        )
+                    elif pa == "index":
+                        self.plugin._prompt_text(
+                            self.activity, self.provider, f"Номер закрепа (1–{cfg.pin_count})", str(cfg.pin_index),
+                            lambda v: (setattr(cfg, "pin_index", max(1, min(cfg.pin_count, _to_int(v, cfg.pin_count)))),
+                                       setattr(cfg, "pin_enabled", True), apply_rerender()),
+                        )
+                show_choice_dialog(self.activity, self.provider, "Закреплённое сообщение", p_opts, on_p)
+            elif act == "draft":
+                self.plugin._prompt_text(
+                    self.activity, self.provider, "Черновик в нижней панели", cfg.draft_text,
+                    lambda v: (setattr(cfg, "draft_text", v), apply_rerender()),
+                )
+        show_choice_dialog(self.activity, self.provider, "Настройки диалога", options, chosen)
     def color(self, key): return tcolor(key, self.provider)
     def ripple(self, fill, radius): return pressable(fill, radius, alpha(self.color(Theme.key_listSelector), 0.2))
     def notify(self, text, icon):
@@ -139,7 +308,8 @@ class Sheet:
         if self.full_ref is not None: self.full_ref.release(); self.full_ref = None
         if self.checker_bmp is not None: self.checker_bmp.recycle(); self.checker_bmp = None
         if self.custom_builder is not None: safe(self.custom_builder.cleanup)
-        self.tab_buttons = (); self.content_box = self.header_box = self.header_title = None
+        self.tab_buttons = (); self.mode_switch_btns = (); self.dialog_bar = None; self.dialog_bar_btns = ()
+        self.content_box = self.header_box = self.header_title = None
         self.tabs_box = self.builder_holder = self.builder_box = self.export_box = self.empty_hint = None
         cb, self.on_close_cb = self.on_close_cb, None
         if cb is not None: run_on_ui_thread(cb)
@@ -529,13 +699,16 @@ class Sheet:
                         pref.release(); job.done.set()
                 threading.Thread(target=_enc, daemon=True).start(); self.deliver(None, job, fn); return
         self.deliver(self.data, self.encode_job, fn)
-    def _deliver_frame_detached(self, msgs, chat, snap, preloaded, f_ms, f_map, data, job, fn):
+    def _deliver_frame_detached(self, msgs, chat, snap, preloaded, f_ms, f_map, data, job, fn, dialog_cfg=None):
         if f_ms > 0 or f_map:
             new_job = SimpleNamespace(done=threading.Event(), data=None, error=None); plugin = self.plugin
             def _enc():
                 bmp = None
                 try:
-                    bmp, opt = plugin.render_preview(msgs, chat, redactions=snap, need_preload=not preloaded, frame_ms=f_ms, frame_map=f_map)
+                    bmp, opt = plugin.render_preview(
+                        msgs, chat, redactions=snap, need_preload=not preloaded,
+                        frame_ms=f_ms, frame_map=f_map, dialog_cfg=dialog_cfg,
+                    )
                     if bmp is not None: new_job.data = encode_bitmap(bmp, opt)
                     else: new_job.error = "пустой кадр"
                 except Exception as e: new_job.error = str(e)
@@ -544,22 +717,24 @@ class Sheet:
                     new_job.done.set()
             threading.Thread(target=_enc, daemon=True).start(); self.deliver(None, new_job, fn); return
         self.deliver(data, job, fn)
-    def _anim_export(self, mode, redactions=None, activity=None, notify=None):
+    def _anim_export(self, mode, redactions=None, activity=None, notify=None, dialog_cfg=None):
+        dcfg = self.active_dialog_cfg() if dialog_cfg is None else dialog_cfg
         self.plugin.export_anim_quote(
             self.msgs, self.chat, self.account, self.dialog_id, self.reply_to, mode,
             redactions=self.redactions.copy() if redactions is None else redactions,
-            need_preload=not self.preloaded, activity=activity, notify=notify,
+            need_preload=not self.preloaded, activity=activity, notify=notify, dialog_cfg=dcfg,
         )
     def _pick_chat_anim(self, title, options, photo_mode):
         plugin = self.plugin; snap, msgs, chat, preloaded = self.redactions.copy(), self.msgs, self.chat, self.preloaded
-        f_ms, f_map = self.frame_ms, self._effective_frame_map(); data, job = self.data, self.encode_job; self.dismiss()
+        f_ms, f_map = self.frame_ms, self._effective_frame_map(); data, job = self.data, self.encode_job
+        dcfg = self.active_dialog_cfg(); self.dismiss()
         def on_target(acc, did, rto, act):
             def chosen(mode):
                 if mode == "photo":
                     self._deliver_frame_detached(
                         msgs, chat, snap, preloaded, f_ms, f_map, data, job,
-                        lambda d: plugin.send_quote(d, acc, did, rto, photo_mode))
-                else: plugin.export_anim_quote(msgs, chat, acc, did, rto, mode, redactions=snap, need_preload=not preloaded, activity=act)
+                        lambda d: plugin.send_quote(d, acc, did, rto, photo_mode), dialog_cfg=dcfg)
+                else: plugin.export_anim_quote(msgs, chat, acc, did, rto, mode, redactions=snap, need_preload=not preloaded, activity=act, dialog_cfg=dcfg)
             show_choice_dialog(act, None, title, options, chosen)
         plugin.pick_chat_target(on_target)
     def _run_anim_choice(self, title, options, on_photo, dismiss_on_photo=False, dismiss_modes=()):
@@ -706,12 +881,19 @@ class Sheet:
         wrapper.addView(handle, LayoutHelper.createLinear(38, 4, Gravity.CENTER_HORIZONTAL, 0, 9, 0, 4))
         page_wrap = linear(ctx, vertical=True, gravity=Gravity.TOP); self.page_wrap = page_wrap
         hdr = linear(ctx, gravity=Gravity.CENTER_VERTICAL); hdr.setPadding(dp(2), dp(2), dp(2), dp(2))
-        h_title = label(
-            ctx,
-            ("Кастом цитата" if self.custom_tab == 0 else "Экспорт цитаты") if self.custom_builder is not None else "Цитата",
-            17.5, self.ink, bold=True,
-        )
-        self.header_title = h_title; hdr.addView(h_title, LinearLayout.LayoutParams(0, -2, 1.0)); close_b = FrameLayout(ctx)
+        h_title = label(ctx, self._sheet_title(), 16.5, self.ink, bold=True)
+        self.header_title = h_title; hdr.addView(h_title, LinearLayout.LayoutParams(0, -2, 1.0))
+        # Compact Quote <-> Dialog mode switcher
+        msw = linear(ctx, gravity=Gravity.CENTER_VERTICAL); msw.setPadding(dp(2), dp(2), dp(2), dp(2))
+        msw.setBackground(rounded(self.surface, 10))
+        mq_b = label(ctx, "Цитата", 11.5, self.ink, bold=True); mq_b.setGravity(Gravity.CENTER); mq_b.setPadding(dp(8), dp(4), dp(8), dp(4))
+        md_b = label(ctx, "Диалог", 11.5, self.ink, bold=True); md_b.setGravity(Gravity.CENTER); md_b.setPadding(dp(8), dp(4), dp(8), dp(4))
+        self.clickable(mq_b, lambda v: self.toggle_dialog_mode(False, v))
+        self.clickable(md_b, lambda v: self.toggle_dialog_mode(True, v))
+        msw.addView(mq_b, LayoutHelper.createLinear(-2, -2)); msw.addView(md_b, LayoutHelper.createLinear(-2, -2))
+        self.mode_switch_btns = (mq_b, md_b)
+        hdr.addView(msw, LayoutHelper.createLinear(-2, -2, Gravity.CENTER_VERTICAL, 6, 0, 8, 0))
+        close_b = FrameLayout(ctx)
         close_b.setBackground(self.ripple(self.surface, 15)); close_tv = label(ctx, "✕", 13.5, alpha(self.ink, 0.72), bold=True)
         close_tv.setGravity(Gravity.CENTER); close_b.addView(close_tv, LayoutHelper.createFrame(-1, -1, Gravity.CENTER))
         self.clickable(close_b, lambda _v: (haptic(_v), self.dismiss()))
@@ -732,6 +914,24 @@ class Sheet:
         self.meta = label(ctx, self.meta_text(), 12, alpha(self.ink, 0.55)); self.meta.setGravity(Gravity.CENTER)
         content.addView(self.meta, LayoutHelper.createLinear(-1, -2, 0, 6, 0, 6))
         export_box = linear(ctx, vertical=True, gravity=Gravity.CENTER_HORIZONTAL)
+        # Dialog framing & quick settings strip (visible in Dialog mode)
+        dbar = linear(ctx, gravity=Gravity.CENTER_VERTICAL)
+        d_defs = (
+            ("screen", "📱 Экран", lambda v: (not self.busy) and (haptic(v), setattr(self.dialog_cfg, "frame_mode", "screen"), self.custom_builder and self.custom_builder.refresh_chrome_card(), self.start_render())),
+            ("full", "📜 Всё", lambda v: (not self.busy) and (haptic(v), setattr(self.dialog_cfg, "frame_mode", "full"), self.custom_builder and self.custom_builder.refresh_chrome_card(), self.start_render())),
+            ("custom", "↕ Границы", lambda v: (not self.busy) and (haptic(v), self.open_dialog_crop())),
+            ("cfg", "⚙️ Вид", lambda v: (not self.busy) and (haptic(v), self.open_dialog_chrome_quick_menu())),
+        )
+        db_views = []
+        for idx_d, (dk, dlbl, dfn) in enumerate(d_defs):
+            db = label(ctx, dlbl, 12, self.ink, bold=True); db.setGravity(Gravity.CENTER); db.setPadding(dp(6), dp(7), dp(6), dp(7))
+            db.setBackground(self.ripple(self.surface, 11)); self.clickable(db, dfn)
+            dlp = LinearLayout.LayoutParams(0, -2, 1.0)
+            if idx_d: dlp.leftMargin = dp(6)
+            dbar.addView(db, dlp); db_views.append((dk, db))
+        self.dialog_bar = dbar; self.dialog_bar_btns = tuple(db_views)
+        dbar.setVisibility(View.VISIBLE if (self.dialog_cfg is not None and self.dialog_cfg.enabled) else View.GONE)
+        export_box.addView(dbar, LayoutHelper.createLinear(-1, -2, 0, 0, 0, 8))
         export_box.addView(self.chips(), LayoutHelper.createLinear(-1, -2, 0, 4, 0, 0))
         send = ButtonWithCounterView(ctx, True, self.provider)
         send.setText("Отправить" if self.dialog_id else "Отправить в чат", False)
@@ -922,12 +1122,12 @@ class Sheet:
                     plugin.make_sticker(
                         self.msgs, self.chat, self.reply_to, redactions=self.redactions,
                         need_preload=not self.preloaded, frame_ms=self.frame_ms,
-                        frame_map=self._effective_frame_map())
+                        frame_map=self._effective_frame_map(), dialog_cfg=self.active_dialog_cfg())
                     if self.dialog_id else plugin.pick_chat_target(
-                        lambda acc, did, rto, _act, fmap=self._effective_frame_map(): plugin.make_sticker(
+                        lambda acc, did, rto, _act, fmap=self._effective_frame_map(), dcfg=self.active_dialog_cfg(): plugin.make_sticker(
                             self.msgs, self.chat, rto, redactions=self.redactions, need_preload=not self.preloaded,
                             target_account=acc, target_dialog_id=did,
-                            frame_ms=self.frame_ms, frame_map=fmap))
+                            frame_ms=self.frame_ms, frame_map=fmap, dialog_cfg=dcfg))
                 ), True, False),
             ),
             (
@@ -971,7 +1171,10 @@ class Sheet:
             if need_data: self.deliver(data, job, lambda d: action(view, d))
             else: action(view)
         return on_click
-    def toggle_state(self): return {key: self.plugin.prefs.flag(key) for key, _, _ in TOGGLES}
+    def toggle_state(self):
+        st = {key: self.plugin.prefs.flag(key) for key, _, _ in TOGGLES}
+        st["__dialog__"] = self.dialog_cfg.signature() if self.dialog_cfg is not None else None
+        return st
     def has_masks(self):
         prefs = self.plugin.prefs
         return (
@@ -1071,10 +1274,23 @@ class Sheet:
         if self.empty_hint is not None:
             show_empty = (self.custom_builder is not None and not self.msgs and self.bitmap is None and not busy)
             self.empty_hint.setVisibility(View.VISIBLE if show_empty else View.GONE)
-        if self.header_title is not None:
-            self.header_title.setText(
-                ("Кастом цитата" if self.custom_tab == 0 else "Экспорт цитаты") if self.custom_builder is not None else "Цитата"
-            )
+        if self.header_title is not None: self.header_title.setText(self._sheet_title())
+        is_dlg = bool(self.dialog_cfg is not None and self.dialog_cfg.enabled)
+        if self.mode_switch_btns:
+            mq_b, md_b = self.mode_switch_btns
+            mq_b.setBackground(rounded(0 if is_dlg else accent, 8))
+            mq_b.setTextColor(alpha(self.ink, 0.72) if is_dlg else btn_ink)
+            md_b.setBackground(rounded(accent if is_dlg else 0, 8))
+            md_b.setTextColor(btn_ink if is_dlg else alpha(self.ink, 0.72))
+            mq_b.setClickable(not busy); md_b.setClickable(not busy)
+        if self.dialog_bar is not None:
+            self.dialog_bar.setVisibility(View.VISIBLE if is_dlg else View.GONE)
+            fmode = self.dialog_cfg.frame_mode if self.dialog_cfg is not None else "screen"
+            for dk, db in self.dialog_bar_btns:
+                on_d = (dk == fmode)
+                db.setBackground(self.ripple(accent if on_d else self.surface, 11))
+                db.setTextColor(btn_ink if on_d else alpha(self.ink, 0.82))
+                db.setAlpha(0.5 if busy else 1.0); db.setClickable(not busy)
         if self.custom_builder is not None and self.custom_builder.redact_btn is not None:
             self.custom_builder.redact_btn.setText(f"Замазать ({red_count})" if red_count > 0 else "Замазать / ред.", False)
         if self.tab_buttons:
@@ -1087,7 +1303,7 @@ class Sheet:
         if self.custom_builder is None or tab_idx == self.custom_tab: return
         if tab_idx == 1 and not self.msgs: return show_sheet_error(self.sheet, self.provider, "Добавьте хотя бы одно сообщение")
         self.custom_tab = tab_idx
-        if self.header_title is not None: self.header_title.setText("Кастом цитата" if tab_idx == 0 else "Экспорт цитаты")
+        if self.header_title is not None: self.header_title.setText(self._sheet_title())
         if self.content_box is not None: self.content_box.setMinimumHeight(0)
         if self.builder_holder is not None:
             bh_lp = LayoutHelper.createLinear(-1, -2, 0, 2, 0, 0); self.builder_holder.setLayoutParams(bh_lp)
@@ -1111,12 +1327,16 @@ class Sheet:
                 self.plugin, self.chat,
                 initial_msgs=list(self.orig_msgs or self.msgs or ()),
                 redactions=self.redactions,
+                dialog_mode=bool(self.dialog_cfg is not None and self.dialog_cfg.enabled),
             )
+            if self.dialog_cfg is not None:
+                builder.dialog_cfg = self.dialog_cfg
+                builder.dialog_cfg.get_participants = lambda b=builder: b.participants
         except Exception as e:
             warn("enter custom mode seed", traceback.format_exc())
             return show_sheet_error(self.sheet, self.provider, f"Не удалось перейти в кастом: {str(e)[:60]}")
         self.custom_builder = builder; builder.attach_sheet(self); safe(lambda: self.sheet.setCanDismissWithSwipe(False))
-        if self.header_title is not None: self.header_title.setText("Кастом цитата")
+        if self.header_title is not None: self.header_title.setText(self._sheet_title())
         if self.content_box is not None: self.content_box.setMinimumHeight(0)
         if self.builder_holder is not None:
             self.builder_holder.removeAllViews(); panel = builder.build_panel(self); self.builder_box = panel
@@ -1252,7 +1472,7 @@ class Sheet:
             f_ms = self.frame_ms if is_st else 0; f_map = self._effective_frame_map() if is_st else None
             anim_plan, bmp, opt = self.plugin.render_preview_plan(
                 self.msgs, self.chat, redactions=self.redactions, need_preload=need,
-                frame_ms=f_ms, frame_map=f_map)
+                frame_ms=f_ms, frame_map=f_map, dialog_cfg=self.active_dialog_cfg())
             if need: self.preloaded = True
             if bmp is None:
                 error = "пустой результат рендера"

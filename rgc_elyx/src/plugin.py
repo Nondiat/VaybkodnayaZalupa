@@ -1,4 +1,4 @@
-from src.env import (action_mode, call_private, deferred, ACTION_QUOTE_ID, ANON_STYLES, AUTO_MASK_MODES, AUTO_MASK_SOURCES, AUTO_MASK_WEB_MEDIA, AUTO_MASK_WEB_MODES, AUTO_WEB_PRESETS, Activity, AlertDialogBuilder, AndroidUtilities, ApplicationLoader, BG_SWATCHES, BUTTON_TAG, BasePlugin, Bitmap, BitmapFactory, BlurredRoundButton, Boolean, Build, Bulletin, BulletinHelper, Bundle, CUSTOM_AVATAR_REQUEST, CUSTOM_FILE_REQUEST, CUSTOM_MEDIA_REQUEST, CUSTOM_ROUND_REQUEST, CUSTOM_STICKER_REQUEST, Canvas, ChatActionCell, ChatActivity, ChatAttachAlertClass, ChatAttachAlertViewDelegate, ChatMessageCell, CheckBoxBase, ClipData, Color, ColorPickerBottomSheet, Context, CubicBezierInterpolator, Custom, DecelerateInterpolator, DialogsActivity, Divider, EFFECT_PARAMS, EditTextBoldCursor, File, FileOutputStream, Float, FrameLayout, GALLERY_REQUEST, GalleryObserverExternal, GalleryObserverInternal, GradientDrawable, Gravity, HashMap, Header, HorizontalScrollView, ImageLoader, ImageView, Input, Integer, Intent, LOGO_LIMIT, LOGO_REQUEST, LaunchActivity, LayoutHelper, LinearLayout, MASK_IMAGE_LIMIT, MASK_IMAGE_MODES, MASK_IMAGE_REQUEST, MASK_SPAN_MODES, MAX_CUSTOM_MEDIA, MISSING, Manifest, MediaController, MediaStore, MenuItemData, MenuItemType, MessageBackgroundDrawable, MessageObject, OnClickListener, PLUGINS_QUEUE, POSITIONS, PackageManager, Paint, PhotoAlbumPickerClass, PhotoAlbumPickerDelegate, PhotoViewer, PorterDuff, PorterDuffColorFilter, R, RENDER_SCALE_LABELS, Runnable, SENDER_SCOPES, SHOT_KEYS, SHOT_REQUEST, SWATCHES, ScaleStateListAnimator, ScreenCaptureCallback, ScrollView, SeekBarView, Selector, SendMessagesHelper, SimpleSettingFactory, Switch, System, SystemClock, TLRPC, TMP_AGE, Text, TextView, Theme, ThreadPoolExecutor, TypedValue, UniversalView, UniversalViewDelegate, Uri, UserConfig, VIDEO_LIMIT, View, _avatar_widget_classes, _copy_file, _draw_preview_avatar, _draw_preview_bubble, _draw_preview_shell, _extract_msgs_from_holder, _focus_edit_dialog, _java_class, _rm, _sel_msg_key, _to_int, alpha, avatar_badge, background, box, dp, encode_bitmap, file_uri, find_class, fit_sticker, get_last_fragment, get_private_field, haptic, icon_res, is_service, jarray, jbyte, jint, json, label, linear, make_document, os, plural, preload, pressable, random, rescale, rounded, run_on_queue, run_on_ui_thread, safe, selected_messages, set_private_field, setting_row, suppress, tcolor, threading, time, tmp_dir, to_hex, toast, top_reply, topic_of, traceback, wallpaper, warn, write_webp)
+from src.env import (action_mode, call_private, deferred, ACTION_QUOTE_ID, ANON_STYLES, AUTO_MASK_MODES, AUTO_MASK_SOURCES, AUTO_MASK_WEB_MEDIA, AUTO_MASK_WEB_MODES, AUTO_WEB_PRESETS, Activity, AlertDialogBuilder, AndroidUtilities, ApplicationLoader, BG_SWATCHES, BUTTON_TAG, BasePlugin, Bitmap, BitmapFactory, BlurredRoundButton, Boolean, Build, Bulletin, BulletinHelper, Bundle, CUSTOM_AVATAR_REQUEST, CUSTOM_DIALOG_AVATAR_REQUEST, CUSTOM_FILE_REQUEST, CUSTOM_MEDIA_REQUEST, CUSTOM_ROUND_REQUEST, CUSTOM_STICKER_REQUEST, Canvas, ChatActionCell, ChatActivity, ChatAttachAlertClass, ChatAttachAlertViewDelegate, ChatMessageCell, CheckBoxBase, ClipData, Color, ColorPickerBottomSheet, Context, CubicBezierInterpolator, Custom, DecelerateInterpolator, DialogsActivity, Divider, EFFECT_PARAMS, EditTextBoldCursor, File, FileOutputStream, Float, FrameLayout, GALLERY_REQUEST, GalleryObserverExternal, GalleryObserverInternal, GradientDrawable, Gravity, HashMap, Header, HorizontalScrollView, ImageLoader, ImageView, Input, Integer, Intent, LOGO_LIMIT, LOGO_REQUEST, LaunchActivity, LayoutHelper, LinearLayout, MASK_IMAGE_LIMIT, MASK_IMAGE_MODES, MASK_IMAGE_REQUEST, MASK_SPAN_MODES, MAX_CUSTOM_MEDIA, MISSING, Manifest, MediaController, MediaStore, MenuItemData, MenuItemType, MessageBackgroundDrawable, MessageObject, OnClickListener, PLUGINS_QUEUE, POSITIONS, PackageManager, Paint, PhotoAlbumPickerClass, PhotoAlbumPickerDelegate, PhotoViewer, PorterDuff, PorterDuffColorFilter, R, RENDER_SCALE_LABELS, Runnable, SENDER_SCOPES, SHOT_KEYS, SHOT_REQUEST, SWATCHES, ScaleStateListAnimator, ScreenCaptureCallback, ScrollView, SeekBarView, Selector, SendMessagesHelper, SimpleSettingFactory, Switch, System, SystemClock, TLRPC, TMP_AGE, Text, TextView, Theme, ThreadPoolExecutor, TypedValue, UniversalView, UniversalViewDelegate, Uri, UserConfig, VIDEO_LIMIT, View, _avatar_widget_classes, _copy_file, _draw_preview_avatar, _draw_preview_bubble, _draw_preview_shell, _extract_msgs_from_holder, _focus_edit_dialog, _java_class, _rm, _sel_msg_key, _to_int, alpha, avatar_badge, background, box, dp, encode_bitmap, file_uri, find_class, fit_sticker, get_last_fragment, get_private_field, haptic, icon_res, is_service, jarray, jbyte, jint, json, label, linear, make_document, os, plural, preload, pressable, random, rescale, rounded, run_on_queue, run_on_ui_thread, safe, selected_messages, set_private_field, setting_row, suppress, tcolor, threading, time, tmp_dir, to_hex, toast, top_reply, topic_of, traceback, wallpaper, warn, write_webp)
 from src.proxies import (ColorSink, Dismiss, Drawer, Hook, NoPipette, Picked, Saved, ScreenCallback, SimpleTextWatcher, Slider, attempt, make_album_picker_delegate, make_attach_delegate, make_attach_doc_delegate)
 from src.redactions import (_collect_web_image_urls, _download_valid_web_image, has_capture_permission, has_media_permission, visible_messages)
 from src.masks import (SPOILER_CACHE, draw_icon, draw_mask, pad_box, tight_image_box)
@@ -102,6 +102,15 @@ class QuotePlugin(BasePlugin):
                 priority=9,
             ),
             MenuItemData(
+                menu_type=MenuItemType.MESSAGE_CONTEXT_MENU,
+                item_id="quotecreate_custom_dialog",
+                text="Кастом диалог",
+                icon="msg_discussion",
+                condition="message != null",
+                on_click=self.on_custom_dialog_menu,
+                priority=10,
+            ),
+            MenuItemData(
                 menu_type=MenuItemType.CHAT_ACTION_MENU,
                 item_id="quotecreate_chat_custom_quote",
                 text="Кастом цитата",
@@ -109,13 +118,22 @@ class QuotePlugin(BasePlugin):
                 on_click=self.on_custom_chat_menu,
                 priority=9,
             ),
+            MenuItemData(
+                menu_type=MenuItemType.CHAT_ACTION_MENU,
+                item_id="quotecreate_chat_custom_dialog",
+                text="Кастом диалог",
+                icon="msg_discussion",
+                on_click=self.on_custom_dialog_chat_menu,
+                priority=10,
+            ),
         )
         for m_item in menu_defs:
             try: self.add_menu_item(m_item)
             except Exception as e: warn(f"menu item {m_item.item_id}", e)
         run_on_queue(self.sweep, PLUGINS_QUEUE)
     def on_plugin_unload(self):
-        for mid in ("quotecreate_make_quote", "quotecreate_custom_quote", "quotecreate_chat_custom_quote"):
+        for mid in ("quotecreate_make_quote", "quotecreate_custom_quote", "quotecreate_custom_dialog",
+                    "quotecreate_chat_custom_quote", "quotecreate_chat_custom_dialog"):
             if hasattr(self, "remove_menu_item"): safe(lambda i=mid: self.remove_menu_item(i))
         self.shot_gen += 1; run_on_ui_thread(self.teardown_ui); self.selected_ids = set(); self.selecting = False
         self.tracked_sel.clear(); self._sel_depth.clear(); self._cb_field_cache.clear(); self.seen_shots.clear()
@@ -534,7 +552,7 @@ class QuotePlugin(BasePlugin):
             self.show_sheet(fragment, sorted(msgs, key=lambda m: m.getId()))
         except Exception as e: warn("menu quote", e); BulletinHelper.show_error("Не удалось создать цитату")
     def make_sticker(self, msgs, chat, reply_to, redactions=None, need_preload=True,
-                     target_account=None, target_dialog_id=None, frame_ms=0, frame_map=None):
+                     target_account=None, target_dialog_id=None, frame_ms=0, frame_map=None, dialog_cfg=None):
         account = chat.getCurrentAccount() if target_account is None else target_account
         dialog_id = chat.getDialogId() if target_dialog_id is None else target_dialog_id
         dialog = AlertDialogBuilder(chat.getParentActivity(), AlertDialogBuilder.ALERT_TYPE_SPINNER).set_title("Рендер стикера...").show()
@@ -542,16 +560,17 @@ class QuotePlugin(BasePlugin):
             try:
                 bmp, _ = self.render_preview(
                     msgs, chat, sticker=True, redactions=redactions, need_preload=need_preload,
-                    frame_ms=frame_ms, frame_map=frame_map)
+                    frame_ms=frame_ms, frame_map=frame_map, dialog_cfg=dialog_cfg)
                 if bmp is None: raise Exception("рендер вернул пустой результат")
                 run_on_ui_thread(lambda: (dialog.dismiss(), self.send_quote(bmp, account, dialog_id, reply_to, "sticker")))
             except Exception as e:
                 warn("render", traceback.format_exc()); error = str(e)[:120]
                 run_on_ui_thread(lambda: (dialog.dismiss(), BulletinHelper.show_error(error)))
         run_on_queue(task, PLUGINS_QUEUE)
-    def _with_renderer(self, msgs, chat, sticker=False, redactions=None, need_preload=True, collect=False, fn=None):
-        opt = self.prefs.options(self.logo_image(), sticker)
-        bg = None if opt.transparent or opt.bg_type != 0 else self.chat_background(chat)
+    def _with_renderer(self, msgs, chat, sticker=False, redactions=None, need_preload=True, collect=False, fn=None, dialog_cfg=None):
+        opt = self.prefs.options(self.logo_image(), sticker, dialog_cfg=dialog_cfg)
+        is_dlg = bool(dialog_cfg is not None and getattr(dialog_cfg, "enabled", False))
+        bg = None if (not is_dlg and (opt.transparent or opt.bg_type != 0)) or (is_dlg and opt.bg_type == 2) else self.chat_background(chat)
         try:
             if need_preload and not opt.hide_media: safe(lambda: preload(msgs, chat.getCurrentAccount()))
             rend = Renderer(msgs, chat, opt, redactions=redactions, collect=collect,
@@ -559,14 +578,14 @@ class QuotePlugin(BasePlugin):
             return fn(rend, bg, opt)
         finally:
             if bg is not None: safe(bg.recycle)
-    def render_preview_plan(self, msgs, chat, sticker=False, redactions=None, need_preload=True, frame_ms=0, frame_map=None):
+    def render_preview_plan(self, msgs, chat, sticker=False, redactions=None, need_preload=True, frame_ms=0, frame_map=None, dialog_cfg=None):
         def _run(rend, bg, opt):
             plan, static_bmp = rend.render_plan(bg)
             if static_bmp is not None: return None, static_bmp, opt
             if plan is None: return None, None, opt
             return plan, rend.render_bitmap_from_plan(plan, t_ms=frame_ms, frame_map=frame_map), opt
-        return self._with_renderer(msgs, chat, sticker, redactions, need_preload, False, _run)
-    def render_preview(self, msgs, chat, sticker=False, redactions=None, need_preload=True, frame_ms=0, frame_map=None):
+        return self._with_renderer(msgs, chat, sticker, redactions, need_preload, False, _run, dialog_cfg=dialog_cfg)
+    def render_preview(self, msgs, chat, sticker=False, redactions=None, need_preload=True, frame_ms=0, frame_map=None, dialog_cfg=None):
         def _run(rend, bg, opt):
             if frame_ms > 0 or frame_map:
                 plan, static_bmp = rend.render_plan(bg)
@@ -575,7 +594,12 @@ class QuotePlugin(BasePlugin):
                 try: return rend.render_bitmap_from_plan(plan, t_ms=frame_ms, frame_map=frame_map), opt
                 finally: recycle_anim_plan_overlays(plan); safe(plan.base_bmp.recycle)
             return rend.render_bitmap(bg), opt
-        return self._with_renderer(msgs, chat, sticker, redactions, need_preload, False, _run)
+        return self._with_renderer(msgs, chat, sticker, redactions, need_preload, False, _run, dialog_cfg=dialog_cfg)
+    def render_dialog_feed(self, msgs, chat, redactions=None, need_preload=False, dialog_cfg=None):
+        return self._with_renderer(
+            msgs, chat, False, redactions, need_preload, False,
+            lambda rend, bg, _opt: rend.render_dialog_feed(bg), dialog_cfg=dialog_cfg,
+        )
     def render_editor(self, msgs, chat, redactions=None, need_preload=True):
         return self._with_renderer(msgs, chat, False, redactions, need_preload, True, lambda rend, bg, _opt: rend.render_editor(bg))
     def chat_background(self, chat):
@@ -587,22 +611,25 @@ class QuotePlugin(BasePlugin):
             if cached: cached[2].recycle()
             self.bg_cache = cached = (key, now, bmp)
         return cached[2].copy(cached[2].getConfig(), False)
-    def show_sheet(self, chat, msgs, open_redact=False, on_close=None, custom_builder=None):
+    def show_sheet(self, chat, msgs, open_redact=False, on_close=None, custom_builder=None, dialog_mode=False):
         try:
             account, dialog_id = chat.getCurrentAccount(), chat.getDialogId()
             reply_to = (safe(chat.getThreadMessage)
                         or top_reply(account, safe(chat.getTopicId, 0), dialog_id)
                         or (top_reply(account, topic_of(account, msgs[0], dialog_id), dialog_id) if dialog_id and msgs else None))
-            Sheet(self, chat, msgs, reply_to, open_redact=open_redact, on_close=on_close, custom_builder=custom_builder).show()
+            Sheet(self, chat, msgs, reply_to, open_redact=open_redact, on_close=on_close,
+                  custom_builder=custom_builder, dialog_mode=dialog_mode).show()
         except Exception as e:
             warn("preview sheet", traceback.format_exc()); BulletinHelper.show_error(f"Не удалось открыть предпросмотр: {str(e)[:60]}")
-    def open_custom_dialog(self, chat, initial_msgs=None):
+    def open_custom_dialog(self, chat, initial_msgs=None, dialog_mode=False):
         try:
-            builder = CustomDialogBuilder(self, chat, initial_msgs=initial_msgs); msgs = builder.build_messages()
-            self.show_sheet(chat, msgs, custom_builder=builder)
+            builder = CustomDialogBuilder(self, chat, initial_msgs=initial_msgs, dialog_mode=dialog_mode)
+            msgs = builder.build_messages()
+            self.show_sheet(chat, msgs, custom_builder=builder, dialog_mode=dialog_mode)
         except Exception as e:
             warn("custom dialog", traceback.format_exc())
-            BulletinHelper.show_error(f"Не удалось открыть кастом цитату: {str(e)[:60]}")
+            label_err = "кастом диалог" if dialog_mode else "кастом цитату"
+            BulletinHelper.show_error(f"Не удалось открыть {label_err}: {str(e)[:60]}")
     def on_custom_menu(self, context):
         try:
             msg, fragment = context.get("message"), context.get("fragment")
@@ -612,13 +639,13 @@ class QuotePlugin(BasePlugin):
                 group = context.get("groupedMessages"); items = getattr(group, "messages", None) if group is not None else None
                 msgs = [items.get(i) for i in range(items.size())] if items is not None and items.size() else [msg]
                 msgs = sorted(msgs, key=lambda m: m.getId())
-            self.open_custom_dialog(fragment, initial_msgs=msgs)
+            self.open_custom_dialog(fragment, initial_msgs=msgs, dialog_mode=False)
         except Exception as e: warn("custom menu", e); BulletinHelper.show_error("Не удалось открыть кастом цитату")
     def on_custom_chat_menu(self, context):
         try:
             fragment = context.get("fragment") if context else None
             if not isinstance(fragment, ChatActivity): fragment = get_last_fragment()
-            if isinstance(fragment, ChatActivity): self.open_custom_dialog(fragment)
+            if isinstance(fragment, ChatActivity): self.open_custom_dialog(fragment, dialog_mode=False)
             else: self.on_custom_settings()
         except Exception as e: warn("custom chat menu", e); BulletinHelper.show_error("Не удалось открыть кастом цитату")
     def on_custom_settings(self, *_):
@@ -632,11 +659,44 @@ class QuotePlugin(BasePlugin):
                 _to_int(safe(lambda: UserConfig.selectedAccount), 0),
             )
             cur_user = safe(lambda: UserConfig.getInstance(jint(acc)).getCurrentUser())
-            proxy = CustomChatProxy(act, provider, acc, cur_user=cur_user); self.open_custom_dialog(proxy)
+            proxy = CustomChatProxy(act, provider, acc, cur_user=cur_user); self.open_custom_dialog(proxy, dialog_mode=False)
         except Exception as e:
             warn("custom settings", traceback.format_exc())
             BulletinHelper.show_error(f"Не удалось открыть кастом цитату: {str(e)[:60]}")
-    def export_anim_quote(self, msgs, chat, account, dialog_id, reply_to, mode, redactions=None, need_preload=True, activity=None, notify=None):
+    def on_custom_dialog_menu(self, context):
+        try:
+            msg, fragment = context.get("message"), context.get("fragment")
+            if not isinstance(fragment, ChatActivity): return self.on_custom_dialog_settings()
+            msgs = []
+            if msg is not None:
+                group = context.get("groupedMessages"); items = getattr(group, "messages", None) if group is not None else None
+                msgs = [items.get(i) for i in range(items.size())] if items is not None and items.size() else [msg]
+                msgs = sorted(msgs, key=lambda m: m.getId())
+            self.open_custom_dialog(fragment, initial_msgs=msgs, dialog_mode=True)
+        except Exception as e: warn("custom dialog menu", e); BulletinHelper.show_error("Не удалось открыть кастом диалог")
+    def on_custom_dialog_chat_menu(self, context):
+        try:
+            fragment = context.get("fragment") if context else None
+            if not isinstance(fragment, ChatActivity): fragment = get_last_fragment()
+            if isinstance(fragment, ChatActivity): self.open_custom_dialog(fragment, dialog_mode=True)
+            else: self.on_custom_dialog_settings()
+        except Exception as e: warn("custom dialog chat menu", e); BulletinHelper.show_error("Не удалось открыть кастом диалог")
+    def on_custom_dialog_settings(self, *_):
+        try:
+            fragment = get_last_fragment()
+            act = (safe(fragment.getParentActivity) if fragment is not None else None) or LaunchActivity.instance or ApplicationLoader.applicationContext
+            if act is None: return BulletinHelper.show_error("Нет активного экрана")
+            provider = safe(fragment.getResourceProvider) if fragment is not None else None
+            acc = _to_int(
+                safe(fragment.getCurrentAccount) if fragment is not None else None,
+                _to_int(safe(lambda: UserConfig.selectedAccount), 0),
+            )
+            cur_user = safe(lambda: UserConfig.getInstance(jint(acc)).getCurrentUser())
+            proxy = CustomChatProxy(act, provider, acc, cur_user=cur_user); self.open_custom_dialog(proxy, dialog_mode=True)
+        except Exception as e:
+            warn("custom dialog settings", traceback.format_exc())
+            BulletinHelper.show_error(f"Не удалось открыть кастом диалог: {str(e)[:60]}")
+    def export_anim_quote(self, msgs, chat, account, dialog_id, reply_to, mode, redactions=None, need_preload=True, activity=None, notify=None, dialog_cfg=None):
         ctx = activity or safe(chat.getParentActivity)
         if ctx is None: return BulletinHelper.show_error("Нет активного экрана")
         provider = safe(chat.getResourceProvider); is_gif_file = mode in ("file_gif", "save_gif", "share_gif")
@@ -652,6 +712,7 @@ class QuotePlugin(BasePlugin):
                 plan, static_bmp, opt = self._with_renderer(
                     msgs, chat, False, redactions, need_preload, False,
                     lambda rend, bg, o: (*rend.render_plan(bg), o),
+                    dialog_cfg=dialog_cfg,
                 )
                 if cancel_flag[0]: return
                 if plan is None:
@@ -1225,9 +1286,11 @@ class QuotePlugin(BasePlugin):
     def create_settings(self):
         self.held["main"] = []; prefs, slider = self.prefs, self.slider
         items = [
-            Header("Кастом цитаты"),
+            Header("Кастом цитаты и диалоги"),
             Text("Кастом цитаты", subtext="Создать диалог между людьми с текстом, фото, GIF и видео",
                  icon="msg_edit", on_click=self.on_custom_settings),
+            Text("Кастом диалог", subtext="Скриншот переписки или группы с шапкой, закрепами и панелью ввода",
+                 icon="msg_discussion", on_click=self.on_custom_dialog_settings),
             Text("Сохранённые профили", subtext=self.saved_profiles_summary(),
                  icon="msg_contacts_name", on_click=self.on_profiles_settings),
             Divider(),
@@ -1647,6 +1710,12 @@ class QuotePlugin(BasePlugin):
                 dst = self.tmp_path(f"ca_{int(time.time() * 1000)}.png")
                 background(lambda s=source, d=dst: (self._stage_media_source(s, d, LOGO_LIMIT), cb(d)), "Не удалось загрузить аватар")
             return
+        if req_code == CUSTOM_DIALOG_AVATAR_REQUEST:
+            cb = self.refs.pop("custom_dialog_avatar_cb", None)
+            if cb is not None:
+                dst = self.tmp_path(f"cda_{int(time.time() * 1000)}.png")
+                background(lambda s=source, d=dst: (self._stage_media_source(s, d, LOGO_LIMIT), cb(d)), "Не удалось загрузить аватар")
+            return
         if req_code == LOGO_REQUEST: background(lambda s=source: self.import_logo(s), "Не удалось добавить логотип")
         elif pending is not None:
             kind, cb = pending
@@ -1840,7 +1909,7 @@ class QuotePlugin(BasePlugin):
         try:
             request, result, data = param.args; req, res = int(request), int(result)
             if req not in (LOGO_REQUEST, MASK_IMAGE_REQUEST, CUSTOM_MEDIA_REQUEST, CUSTOM_AVATAR_REQUEST,
-                           CUSTOM_STICKER_REQUEST, CUSTOM_FILE_REQUEST, CUSTOM_ROUND_REQUEST): return
+                           CUSTOM_DIALOG_AVATAR_REQUEST, CUSTOM_STICKER_REQUEST, CUSTOM_FILE_REQUEST, CUSTOM_ROUND_REQUEST): return
             pending = self.refs.pop("mask_pick", None) if req == MASK_IMAGE_REQUEST else None
             if res != Activity.RESULT_OK or data is None: return
             clip = safe(data.getClipData)

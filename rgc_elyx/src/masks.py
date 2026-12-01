@@ -111,6 +111,14 @@ def _scale_overlay(ov, sx, sy):
     ox, oy, ow, oh, obmp = ov
     return (ox * sx, oy * sy, ow * sx, oh * sy, obmp)
 
+def _shift_clip_rect(cr, dx, dy):
+    if cr is None: return None
+    return (cr[0] + dx, cr[1] + dy, cr[2] + dx, cr[3] + dy)
+
+def _scale_clip_rect(cr, sx, sy):
+    if cr is None: return None
+    return (cr[0] * sx, cr[1] * sy, cr[2] * sx, cr[3] * sy)
+
 def shift_anim_slots(slots, dx, dy):
     if not slots or (dx == 0 and dy == 0): return slots
     out = []
@@ -121,6 +129,7 @@ def shift_anim_slots(slots, dx, dy):
             b, eb, s.media_path, s.src_rect, s.circle, s.radius, s.bg, shift_path(s.shape, dx, dy),
             getattr(s, "is_media", False), getattr(s, "slot_key", None),
             getattr(s, "fit_mode", "fill"), _shift_overlay(getattr(s, "overlay_bmp", None), dx, dy),
+            _shift_clip_rect(getattr(s, "clip_rect", None), dx, dy),
         ))
     return out
 
@@ -139,6 +148,7 @@ def scale_anim_slots(slots, sx, sy=None):
             b or s.bounds, eb, s.media_path, s.src_rect, s.circle, rad, s.bg, sh,
             getattr(s, "is_media", False), getattr(s, "slot_key", None),
             getattr(s, "fit_mode", "fill"), _scale_overlay(getattr(s, "overlay_bmp", None), sx, sy),
+            _scale_clip_rect(getattr(s, "clip_rect", None), sx, sy),
         ))
     return out
 
@@ -322,7 +332,7 @@ def compute_fit_rects(iw, ih, dst_l, dst_t, dst_r, dst_b, fit_mode="fill", src_r
     return (sl, st, sr, sb), (dl, dt, dr, db)
 
 def draw_mask(canvas, bmp, bounds, style, ink, circle=False, radius=None, bg=None, shape=None, cfg=None, img=None,
-              src_rect=None, erase_bounds=None, draw_image=True, allow_sample=True, fit_mode="fill"):
+              src_rect=None, erase_bounds=None, draw_image=True, allow_sample=True, fit_mode="fill", clip_rect=None):
     left, top, right, bottom = bounds
     if cfg is None: cfg = DEFAULT_MASK
     if style == 5:
@@ -341,6 +351,8 @@ def draw_mask(canvas, bmp, bounds, style, ink, circle=False, radius=None, bg=Non
         if not valid_img: return
         canvas.save()
         try:
+            if clip_rect is not None:
+                canvas.clipRect(float(clip_rect[0]), float(clip_rect[1]), float(clip_rect[2]), float(clip_rect[3]))
             if shape is not None: canvas.clipPath(shape)
             else:
                 r = dp(2) if (radius is None and not circle) else radius; path = Path()

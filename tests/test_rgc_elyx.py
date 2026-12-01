@@ -80,8 +80,8 @@ class TestRGCElyx(unittest.TestCase):
                 self.assertFalse(n.endswith(".pyc"))
             expected_modules = {
                 "src/anim.py", "src/custom_dialog.py", "src/custom_media.py",
-                "src/entities.py", "src/env.py", "src/masks.py", "src/peers.py",
-                "src/plugin.py", "src/proxies.py", "src/redact_pane.py",
+                "src/dialog_chrome.py", "src/entities.py", "src/env.py", "src/masks.py",
+                "src/peers.py", "src/plugin.py", "src/proxies.py", "src/redact_pane.py",
                 "src/redactions.py", "src/renderer.py", "src/sheet.py",
                 "src/watermark.py",
             }
@@ -105,7 +105,7 @@ class TestRGCElyx(unittest.TestCase):
     def test_02_ast_imports_zero_undefined_and_acyclic(self):
         py_files = sorted(ELYX_SRC.rglob("*.py"))
         py_files = [p for p in py_files if p.name != "build_elyx.py" and "__pycache__" not in p.parts]
-        self.assertEqual(len(py_files), 16)
+        self.assertEqual(len(py_files), 17)
 
         exports = {}
         trees = {}
@@ -406,7 +406,7 @@ class TestRGCElyx(unittest.TestCase):
 
         mask_ns = _extract_defs(
             ELYX_SRC / "src" / "masks.py",
-            {"_shift_overlay", "_scale_overlay", "shift_anim_slots", "scale_anim_slots"},
+            {"_shift_overlay", "_scale_overlay", "_shift_clip_rect", "_scale_clip_rect", "shift_anim_slots", "scale_anim_slots"},
             {
                 "AnimSlot": AnimSlot,
                 "box": lambda l, t, r, b: (int(l), int(t), int(r), int(b)) if r > l and b > t else None,
@@ -512,7 +512,7 @@ class TestRGCElyx(unittest.TestCase):
 
         mask_ns = _extract_defs(
             ELYX_SRC / "src" / "masks.py",
-            {"_shift_overlay", "_scale_overlay", "shift_anim_slots", "scale_anim_slots"},
+            {"_shift_overlay", "_scale_overlay", "_shift_clip_rect", "_scale_clip_rect", "shift_anim_slots", "scale_anim_slots"},
             {
                 "AnimSlot": AnimSlot,
                 "box": lambda l, t, r, b: (int(l), int(t), int(r), int(b)) if r > l and b > t else None,
@@ -634,6 +634,140 @@ class TestRGCElyx(unittest.TestCase):
         self.assertGreater(score(u_pref_short, "durov"), score(u_pref_long, "durov"))
         self.assertGreater(score(u_pref_long, "durov"), score(u_sub, "durov"))
         self.assertGreater(score(u_sub, "durov"), score(u_name, "durov"))
+
+    def test_10_custom_dialog_viewport_pins_and_entry_points(self):
+        env_ns = _extract_defs(
+            ELYX_SRC / "src" / "env.py",
+            {"AnimSlot", "plural", "_to_int"},
+            {"namedtuple": namedtuple},
+        )
+        AnimSlot = env_ns["AnimSlot"]
+        mask_ns = _extract_defs(
+            ELYX_SRC / "src" / "masks.py",
+            {"_shift_overlay", "_shift_clip_rect", "shift_anim_slots"},
+            {
+                "AnimSlot": AnimSlot,
+                "box": lambda l, t, r, b: (int(l), int(t), int(r), int(b)) if r > l and b > t else None,
+                "shift_path": lambda p, dx, dy: p,
+            },
+        )
+        dlg_ns = _extract_defs(
+            ELYX_SRC / "src" / "dialog_chrome.py",
+            {"DialogChromeConfig", "compute_dialog_viewport", "clip_and_shift_anim_slots"},
+            {
+                "os": os,
+                "safe": lambda fn, default=None: fn() if callable(fn) else default,
+                "plural": env_ns["plural"],
+                "_to_int": env_ns["_to_int"],
+                "peer_title": lambda o: getattr(o, "title", ""),
+                "shift_anim_slots": mask_ns["shift_anim_slots"],
+            },
+        )
+        DialogChromeConfig = dlg_ns["DialogChromeConfig"]
+        compute_vp = dlg_ns["compute_dialog_viewport"]
+        clip_slots = dlg_ns["clip_and_shift_anim_slots"]
+
+        # 1. Screen mode: short feed is bottom-anchored; tall feed clips top naturally
+        ch, top_h, view_h, draw_y = compute_vp(
+            feed_h=400, header_h=168, pin_h=0, footer_h=144, screen_h=1920, frame_mode="screen"
+        )
+        self.assertEqual(ch, 1920)
+        self.assertEqual(top_h, 168)
+        self.assertEqual(view_h, 1920 - 168 - 144)
+        self.assertEqual(draw_y, top_h + view_h - 400)
+
+        ch_tall, top_tall, view_tall, draw_y_tall = compute_vp(
+            feed_h=3000, header_h=168, pin_h=144, footer_h=144, screen_h=1920, frame_mode="screen"
+        )
+        self.assertEqual(ch_tall, 1920)
+        self.assertEqual(top_tall, 312)
+        self.assertEqual(view_tall, 1920 - 312 - 144)
+        self.assertLess(draw_y_tall, top_tall)  # older messages scroll above header/pin bar
+
+        # 2. Full mode: expands canvas to fit entire feed + header + pin + footer
+        ch_full, top_full, view_full, draw_y_full = compute_vp(
+            feed_h=3200, header_h=168, pin_h=144, footer_h=144, screen_h=1920, frame_mode="full"
+        )
+        self.assertEqual(view_full, 3200)
+        self.assertEqual(ch_full, 3200 + 168 + 144 + 144)
+        self.assertEqual(draw_y_full, 312)
+
+        # 3. Custom mode: respects crop_top/crop_bottom and enforces minimum viewport height
+        ch_c, top_c, view_c, draw_y_c = compute_vp(
+            feed_h=2000, header_h=168, pin_h=0, footer_h=144, screen_h=1920,
+            frame_mode="custom", crop_top=0.25, crop_bottom=0.75,
+        )
+        self.assertEqual(view_c, 1000)
+        self.assertEqual(ch_c, 1000 + 168 + 144)
+        self.assertEqual(draw_y_c, 168 - 500)
+
+        _, _, view_min, _ = compute_vp(
+            feed_h=2000, header_h=168, pin_h=0, footer_h=144, screen_h=1920,
+            frame_mode="custom", crop_top=0.90, crop_bottom=0.91,
+        )
+        self.assertGreaterEqual(view_min, int(round((1920 - 168 - 144) * 0.2)))
+
+        # 4. Animation slot clipping & off-screen pruning + overlay recycling
+        class FakeBmp:
+            def __init__(self):
+                self.recycled = 0
+            def isRecycled(self):
+                return self.recycled > 0
+            def recycle(self):
+                self.recycled += 1
+
+        ov_out = FakeBmp()
+        ov_in = FakeBmp()
+        s_above = AnimSlot(
+            bounds=(10, 0, 200, 100), erase_bounds=None, media_path="/tmp/a.mp4", src_rect=None,
+            circle=False, radius=0.0, bg=None, shape=None, is_media=True, slot_key=("a", 1),
+            overlay_bmp=(20.0, 20.0, 50.0, 20.0, ov_out),
+        )
+        s_partial = AnimSlot(
+            bounds=(10, 250, 200, 450), erase_bounds=None, media_path="/tmp/b.mp4", src_rect=None,
+            circle=False, radius=0.0, bg=None, shape=None, is_media=True, slot_key=("b", 2),
+            overlay_bmp=(20.0, 300.0, 50.0, 20.0, ov_in),
+        )
+        # Shift by dy=-100 into clip_rect (0, 200, 1080, 1600): s_above -> y[-100..0] (dropped), s_partial -> y[150..350] (kept)
+        clipped = clip_slots([s_above, s_partial], 0, -100, (0, 200, 1080, 1600))
+        self.assertEqual(len(clipped), 1)
+        self.assertEqual(clipped[0].slot_key, ("b", 2))
+        self.assertEqual(clipped[0].bounds, (10, 150, 200, 350))
+        self.assertEqual(clipped[0].clip_rect, (0, 200, 1080, 1600))
+        self.assertEqual(ov_out.recycled, 1)
+        self.assertEqual(ov_in.recycled, 0)
+
+        # 5. DialogChromeConfig pinned messages count/ordinal, PM/Group status, and signature
+        cfg = DialogChromeConfig(enabled=True)
+        self.assertEqual(cfg.effective_status(), "был(а) недавно")
+        self.assertEqual(cfg.effective_pin_title(), "Закреплённое сообщение")
+
+        sig0 = cfg.signature()
+        cfg.chat_type = "group"
+        cfg.members_count = 42
+        cfg.online_count = 7
+        self.assertEqual(cfg.effective_status(), "42 участника, 7 в сети")
+        self.assertNotEqual(cfg.signature(), sig0)
+
+        cfg.pin_enabled = True
+        cfg.pin_text = "Сбор в 20:00"
+        cfg.set_pin_count(4)
+        self.assertEqual(cfg.pin_index, 4)
+        self.assertEqual(cfg.effective_pin_title(), "Закреплённое сообщение #4")
+        cfg.set_pin_count(4, index=2)
+        self.assertEqual(cfg.effective_pin_title(), "Закреплённое сообщение #2")
+
+        sig1 = cfg.signature()
+        cfg.draft_text = "Уже бегу"
+        self.assertNotEqual(cfg.signature(), sig1)
+
+        # 6. Verify all 4 entry points exist in plugin/sheet sources
+        plugin_src = (ELYX_SRC / "src" / "plugin.py").read_text(encoding="utf-8")
+        sheet_src = (ELYX_SRC / "src" / "sheet.py").read_text(encoding="utf-8")
+        self.assertIn('item_id="quotecreate_custom_dialog"', plugin_src)
+        self.assertIn('item_id="quotecreate_chat_custom_dialog"', plugin_src)
+        self.assertIn('Text("Кастом диалог"', plugin_src)
+        self.assertIn("def toggle_dialog_mode(", sheet_src)
 
 
 if __name__ == "__main__":

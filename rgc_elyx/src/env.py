@@ -89,6 +89,7 @@ CUSTOM_AVATAR_REQUEST = 52746
 CUSTOM_STICKER_REQUEST = 52747
 CUSTOM_FILE_REQUEST = 52748
 CUSTOM_ROUND_REQUEST = 52750
+CUSTOM_DIALOG_AVATAR_REQUEST = 52751
 MAX_CUSTOM_MEDIA = 10
 LOGO_LIMIT = 8 * 1024 * 1024
 VIDEO_LIMIT = 64 * 1024 * 1024
@@ -203,8 +204,8 @@ LineGeom = namedtuple("LineGeom", "source start end top bottom xs text")
 MsgGeom = namedtuple("MsgGeom", "key bubble shape outgoing action ink bg lines reply_img reply_meta", defaults=(None, None))
 AnimSlot = namedtuple(
     "AnimSlot",
-    "bounds erase_bounds media_path src_rect circle radius bg shape is_media slot_key fit_mode overlay_bmp",
-    defaults=(False, None, "fill", None),
+    "bounds erase_bounds media_path src_rect circle radius bg shape is_media slot_key fit_mode overlay_bmp clip_rect",
+    defaults=(False, None, "fill", None, None),
 )
 AnimPlan = namedtuple("AnimPlan", "base_bmp slots count opt bg_fallback eff_scale", defaults=(None,))
 MediaInfo = namedtuple("MediaInfo", "path kind width height rotation duration_ms fps preview_bmp")
