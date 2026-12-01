@@ -697,11 +697,17 @@ class CustomDialogBuilder:
                     if 0 <= im < len(self.messages):
                         m = self.messages[im]
                         cfg.pin_text = (m.text or "").replace("\n", " ").strip() or ("Медиа" if m.media else "Сообщение")
+                        thumb = ""
+                        if m.media:
+                            first_m = next((x for x in m.media if getattr(x, "kind", "") in ("photo", "video", "gif", "sticker")), None)
+                            if first_m is not None:
+                                thumb = str(getattr(first_m, "path", "") or "")
+                        cfg.pin_thumb_path = thumb
                         cfg.pin_enabled = True; self.notify_changed()
                 show_choice_dialog(self.activity, self.provider, "Закрепить сообщение", m_opts, on_m)
             elif act == "text":
                 def on_pt(val):
-                    cfg.pin_text = val.strip(); cfg.pin_enabled = True; self.notify_changed()
+                    cfg.pin_text = val.strip(); cfg.pin_thumb_path = ""; cfg.pin_enabled = True; self.notify_changed()
                 self._prompt_input("Текст закреплённого сообщения", cfg.pin_text, "Текст в плашке закрепа...", on_pt)
             elif act == "count":
                 c_opts = [
@@ -730,9 +736,25 @@ class CustomDialogBuilder:
         show_choice_dialog(self.activity, self.provider, "Закреплённое сообщение", options, chosen)
     def open_draft_editor(self):
         cfg = self.dialog_cfg
-        def on_d(val):
-            cfg.draft_text = str(val or "").strip(); self.notify_changed()
-        self._prompt_input("Черновик в нижней панели", cfg.draft_text, "Пусто = «Сообщение» + скрепка и микрофон", on_d, allow_empty=True)
+        draft_prev = (cfg.draft_text or "").replace("\n", " ").strip()
+        options = (
+            ("text", f"Текст черновика: {(draft_prev or 'пусто')[:24]}", ("msg_edit",)),
+            ("panel", f"Стиль панели: {cfg.panel_label()} → {'Классика' if cfg.panel_style == 'floating' else 'Плавающая'}", ("msg_discussion", "msg_photos")),
+            ("blur", f"Блюр шапки и панели: {cfg.blur_label()}", ("msg_photo_blur", "msg_edit")),
+        )
+        def chosen(act):
+            if act == "text":
+                def on_d(val):
+                    cfg.draft_text = str(val or "").strip(); self.notify_changed()
+                self._prompt_input("Черновик в нижней панели", cfg.draft_text, "Пусто = «Сообщение» + скрепка и микрофон", on_d, multiline=True, allow_empty=True)
+            elif act == "panel":
+                cfg.panel_style = "classic" if cfg.panel_style == "floating" else "floating"
+                self.notify_changed()
+            elif act == "blur":
+                cycle = {"auto": "on", "on": "off", "off": "auto"}
+                cfg.blur_mode = cycle.get(cfg.blur_mode, "auto")
+                self.notify_changed()
+        show_choice_dialog(self.activity, self.provider, "Нижняя панель и вид", options, chosen)
     def open_frame_menu(self):
         cfg = self.dialog_cfg
         options = [

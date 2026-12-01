@@ -85,7 +85,7 @@ class Sheet:
             options = (
                 ("hdr", "Шапка (ЛС/Группа, имя, статус, аватар)", ("msg_edit",)),
                 ("pin", "Закреплённое сообщение (#N)", ("msg_pin",)),
-                ("draft", "Текст черновика в нижней панели", ("msg_discussion", "msg_edit")),
+                ("draft", "Нижняя панель, черновик и блюр", ("msg_discussion", "msg_edit")),
                 ("crop", "Настроить границы скриншота...", ("msg_photo_crop", "msg_screencast")),
             )
             def chosen(act):
@@ -104,6 +104,8 @@ class Sheet:
             ("avatar", "Аватар шапки", ("msg_photos",)),
             ("pin", f"Закреплённое сообщение: {pin_s}", ("msg_pin",)),
             ("draft", f"Черновик: {(cfg.draft_text or 'пусто')[:24]}", ("msg_discussion", "msg_edit")),
+            ("panel", f"Панель ввода: {cfg.panel_label()} → {'Классика' if cfg.panel_style == 'floating' else 'Плавающая'}", ("msg_photos",)),
+            ("blur", f"Блюр шапки и панели: {cfg.blur_label()}", ("msg_photo_blur", "msg_edit")),
         ]
         def apply_rerender():
             if self.msgs: self.start_render()
@@ -176,7 +178,7 @@ class Sheet:
                     elif pa == "text":
                         self.plugin._prompt_text(
                             self.activity, self.provider, "Текст закреплённого сообщения", cfg.pin_text,
-                            lambda v: (setattr(cfg, "pin_text", v), setattr(cfg, "pin_enabled", True), apply_rerender()),
+                            lambda v: (setattr(cfg, "pin_text", v), setattr(cfg, "pin_thumb_path", ""), setattr(cfg, "pin_enabled", True), apply_rerender()),
                         )
                     elif pa == "count":
                         self.plugin._prompt_text(
@@ -195,6 +197,12 @@ class Sheet:
                     self.activity, self.provider, "Черновик в нижней панели", cfg.draft_text,
                     lambda v: (setattr(cfg, "draft_text", v), apply_rerender()),
                 )
+            elif act == "panel":
+                cfg.panel_style = "classic" if cfg.panel_style == "floating" else "floating"
+                apply_rerender()
+            elif act == "blur":
+                cfg.blur_mode = {"auto": "on", "on": "off", "off": "auto"}.get(cfg.blur_mode, "auto")
+                apply_rerender()
         show_choice_dialog(self.activity, self.provider, "Настройки диалога", options, chosen)
     def color(self, key): return tcolor(key, self.provider)
     def ripple(self, fill, radius): return pressable(fill, radius, alpha(self.color(Theme.key_listSelector), 0.2))

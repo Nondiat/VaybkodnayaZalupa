@@ -53,7 +53,7 @@ from org.telegram.messenger import (AndroidUtilities, ApplicationLoader, ChatObj
                                     UserObject, Utilities)
 from org.telegram.tgnet import ConnectionsManager, RequestDelegate, TLRPC
 from org.telegram.ui import ChatActivity, DialogsActivity, LaunchActivity, PhotoViewer
-from org.telegram.ui.ActionBar import ActionBarPopupWindow, BottomSheet, Theme
+from org.telegram.ui.ActionBar import ActionBar, ActionBarPopupWindow, BackDrawable, BottomSheet, Theme
 from org.telegram.ui.Cells import ChatActionCell, ChatMessageCell
 from org.telegram.ui.Components import (Bulletin, BulletinFactory, CheckBoxBase, CubicBezierInterpolator, EditTextBoldCursor,
                                         LayoutHelper, MessageBackgroundDrawable, RadialProgressView,
@@ -164,6 +164,7 @@ UNSPECIFIED = View.MeasureSpec.UNSPECIFIED
 LayoutListener = find_class("android.view.ViewTreeObserver$OnGlobalLayoutListener")
 UniversalView = find_class("com.exteragram.messenger.plugins.ui.components.templates.UniversalView")
 UniversalViewDelegate = find_class("com.exteragram.messenger.plugins.ui.components.templates.UniversalView$UniversalViewDelegate")
+ExteraConfig = find_class("com.exteragram.messenger.ExteraConfig")
 BlurredRoundButton = find_class("org.telegram.ui.Components.chat.buttons.ChatActivityBlurredRoundButton")
 ScreenCaptureCallback = find_class("android.app.Activity$ScreenCaptureCallback")
 GalleryObserverExternal = find_class("org.telegram.messenger.MediaController$GalleryObserverExternal")

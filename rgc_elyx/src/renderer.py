@@ -6,7 +6,7 @@ from src.anim import (detect_media_kind, probe_media, recycle_anim_plan_overlays
 from src.entities import (album_geometry, build_quote_reply_index, find_reply_target_key, group_of, make_album, msg_source_text_u, propagated_reply_masks, strip_media)
 from src.peers import (patched, prepare_messages)
 from src.custom_media import (extract_custom_media_thumb)
-from src.dialog_chrome import (clip_and_shift_anim_slots, compute_dialog_viewport, draw_dialog_footer, draw_dialog_header, draw_pinned_bar)
+from src.dialog_chrome import (clip_and_shift_anim_slots, compute_dialog_viewport, draw_dialog_footer, draw_dialog_header, draw_pinned_bar, draw_top_chrome_shadow, measure_dialog_footer_height, probe_client_chrome)
 
 def compute_sticker_time_layout(p_l, p_t, p_r, p_b, time_x, time_w, outgoing, cell_w, cell_h, dp_fn, photo_bottom=None, time_h=None):
     """Keep sticker timestamp pill inside the sticker when it fits, and always expand crop bounds so it never clips.
@@ -766,8 +766,11 @@ class Renderer:
             for index, piece in enumerate(pieces):
                 top = y - piece.inset; min_y, max_y = min(min_y, top), max(max_y, top + piece.bmp.getHeight())
                 placed.append((piece, top)); y += piece.height + (dp(2) if index < len(pieces) - 1 else 0)
+            chrome = probe_client_chrome(self.chat, self.provider)
             feed_pad = dp(10); feed_h = max(1, max_y - min_y) + feed_pad * 2
-            header_h = dp(56); pin_h = dp(48) if cfg.pin_enabled else 0; footer_h = dp(50)
+            header_h = int(chrome.get("header_h", dp(56)))
+            pin_h = dp(48) if cfg.pin_enabled else 0
+            footer_h = measure_dialog_footer_height(width, cfg)
             screen_h = max(dp(480), disp_h - dp(32))
             canvas_h, top_chrome_h, feed_view_h, feed_draw_y = compute_dialog_viewport(
                 feed_h, header_h, pin_h, footer_h, screen_h,
@@ -778,22 +781,35 @@ class Renderer:
             elif wallpaper_bmp is not None: tile_wallpaper(canvas, wallpaper_bmp, width, canvas_h, 0)
             else: canvas.drawColor(jint(tcolor(Theme.key_chat_wallpaper, self.provider)))
             clip_rect = (0, top_chrome_h, width, top_chrome_h + feed_view_h)
-            canvas.save()
-            canvas.clipRect(float(clip_rect[0]), float(clip_rect[1]), float(clip_rect[2]), float(clip_rect[3]))
             geoms = []; anim_slots = []
+            # Draw full feed unclipped so messages bleeding behind frosted glass header/pin/footer blur naturally
             for piece, top in placed:
                 dy = feed_draw_y + feed_pad + top - min_y
+                if dy + piece.bmp.getHeight() <= 0 or dy >= canvas_h:
+                    if collect_anim and piece.anim_slots:
+                        clip_and_shift_anim_slots(piece.anim_slots, 0, dy, clip_rect)
+                    continue
                 canvas.drawBitmap(piece.bmp, 0.0, float(dy), None)
                 if piece.geoms: geoms.extend(shift_geoms(piece.geoms, 0, dy))
                 if collect_anim and piece.anim_slots:
                     anim_slots.extend(clip_and_shift_anim_slots(piece.anim_slots, 0, dy, clip_rect))
-            canvas.restore()
             parts = safe(cfg.get_participants) if callable(getattr(cfg, "get_participants", None)) else None
             av_cache = {}
-            draw_dialog_header(canvas, width, cfg, parts, self.chat, self.provider, self.chat.getCurrentAccount(), self.ctx, avatar_cache=av_cache)
+            draw_dialog_header(
+                canvas, width, cfg, parts, self.chat, self.provider,
+                self.chat.getCurrentAccount(), self.ctx, avatar_cache=av_cache,
+                backdrop_bmp=final, chrome=chrome,
+            )
             if cfg.pin_enabled:
-                draw_pinned_bar(canvas, width, header_h, cfg, self.provider, self.ctx)
-            draw_dialog_footer(canvas, width, top_chrome_h + feed_view_h, cfg, self.provider, self.ctx)
+                draw_pinned_bar(
+                    canvas, width, header_h, cfg, self.provider, self.ctx,
+                    backdrop_bmp=final, chrome=chrome,
+                )
+            draw_top_chrome_shadow(canvas, width, top_chrome_h, self.provider, chrome=chrome)
+            draw_dialog_footer(
+                canvas, width, top_chrome_h + feed_view_h, cfg, self.provider, self.ctx,
+                backdrop_bmp=final, chrome=chrome,
+            )
             return final, geoms, anim_slots
         finally:
             for piece in pieces: safe(piece.bmp.recycle)

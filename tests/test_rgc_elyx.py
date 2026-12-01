@@ -653,7 +653,7 @@ class TestRGCElyx(unittest.TestCase):
         )
         dlg_ns = _extract_defs(
             ELYX_SRC / "src" / "dialog_chrome.py",
-            {"DialogChromeConfig", "compute_dialog_viewport", "clip_and_shift_anim_slots"},
+            {"DialogChromeConfig", "compute_dialog_viewport", "compute_aspect_fit_bounds", "clip_and_shift_anim_slots"},
             {
                 "os": os,
                 "safe": lambda fn, default=None: fn() if callable(fn) else default,
@@ -665,7 +665,15 @@ class TestRGCElyx(unittest.TestCase):
         )
         DialogChromeConfig = dlg_ns["DialogChromeConfig"]
         compute_vp = dlg_ns["compute_dialog_viewport"]
+        aspect_fit = dlg_ns["compute_aspect_fit_bounds"]
         clip_slots = dlg_ns["clip_and_shift_anim_slots"]
+
+        # 0. Aspect-ratio-preserving icon fit (tall 12x24 overflow icon must NOT stretch to 24x24)
+        il, it, ir, ib = aspect_fit(100, 50, 24, 12, 24)
+        self.assertEqual(ir - il, 12)
+        self.assertEqual(ib - it, 24)
+        self.assertEqual((il + ir) // 2, 100)
+        self.assertEqual((it + ib) // 2, 50)
 
         # 1. Screen mode: short feed is bottom-anchored; tall feed clips top naturally
         ch, top_h, view_h, draw_y = compute_vp(
@@ -728,7 +736,6 @@ class TestRGCElyx(unittest.TestCase):
             circle=False, radius=0.0, bg=None, shape=None, is_media=True, slot_key=("b", 2),
             overlay_bmp=(20.0, 300.0, 50.0, 20.0, ov_in),
         )
-        # Shift by dy=-100 into clip_rect (0, 200, 1080, 1600): s_above -> y[-100..0] (dropped), s_partial -> y[150..350] (kept)
         clipped = clip_slots([s_above, s_partial], 0, -100, (0, 200, 1080, 1600))
         self.assertEqual(len(clipped), 1)
         self.assertEqual(clipped[0].slot_key, ("b", 2))
@@ -737,7 +744,7 @@ class TestRGCElyx(unittest.TestCase):
         self.assertEqual(ov_out.recycled, 1)
         self.assertEqual(ov_in.recycled, 0)
 
-        # 5. DialogChromeConfig pinned messages count/ordinal, PM/Group status, and signature
+        # 5. DialogChromeConfig pinned messages count/ordinal, panel_style, blur_mode, and signature
         cfg = DialogChromeConfig(enabled=True)
         self.assertEqual(cfg.effective_status(), "был(а) недавно")
         self.assertEqual(cfg.effective_pin_title(), "Закреплённое сообщение")
@@ -760,6 +767,12 @@ class TestRGCElyx(unittest.TestCase):
         sig1 = cfg.signature()
         cfg.draft_text = "Уже бегу"
         self.assertNotEqual(cfg.signature(), sig1)
+        sig2 = cfg.signature()
+        cfg.panel_style = "floating"
+        self.assertNotEqual(cfg.signature(), sig2)
+        sig3 = cfg.signature()
+        cfg.blur_mode = "off"
+        self.assertNotEqual(cfg.signature(), sig3)
 
         # 6. Verify all 4 entry points exist in plugin/sheet sources
         plugin_src = (ELYX_SRC / "src" / "plugin.py").read_text(encoding="utf-8")
