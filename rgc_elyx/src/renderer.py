@@ -6,7 +6,7 @@ from src.anim import (detect_media_kind, probe_media, recycle_anim_plan_overlays
 from src.entities import (album_geometry, build_quote_reply_index, find_reply_target_key, group_of, make_album, msg_source_text_u, propagated_reply_masks, strip_media)
 from src.peers import (patched, prepare_messages)
 from src.custom_media import (extract_custom_media_thumb)
-from src.dialog_chrome import (clip_and_shift_anim_slots, compute_dialog_viewport, draw_dialog_footer, draw_dialog_header, draw_pinned_bar, draw_top_chrome_shadow, measure_dialog_footer_height, probe_client_chrome)
+from src.dialog_chrome import (capture_live_footer, capture_live_header, clip_and_shift_anim_slots, compute_dialog_viewport, draw_captured_chrome_bar, draw_dialog_footer, draw_dialog_header, draw_pinned_bar, draw_top_chrome_shadow, measure_dialog_footer_height, probe_client_chrome)
 
 def compute_sticker_time_layout(p_l, p_t, p_r, p_b, time_x, time_w, outgoing, cell_w, cell_h, dp_fn, photo_bottom=None, time_h=None):
     """Keep sticker timestamp pill inside the sticker when it fits, and always expand crop bounds so it never clips.
@@ -760,6 +760,7 @@ class Renderer:
             for shot in shots: safe(shot.bmp.recycle)
     def compose_dialog(self, pieces, wallpaper_bmp, collect_anim=False):
         cfg = self._active_dialog_cfg()
+        live_hdr = live_ftr = None
         try:
             width, disp_h = self.surface()
             placed, y, min_y, max_y = [], 0, 0, 0
@@ -767,10 +768,17 @@ class Renderer:
                 top = y - piece.inset; min_y, max_y = min(min_y, top), max(max_y, top + piece.bmp.getHeight())
                 placed.append((piece, top)); y += piece.height + (dp(2) if index < len(pieces) - 1 else 0)
             chrome = probe_client_chrome(self.chat, self.provider)
+            parts = safe(cfg.get_participants) if callable(getattr(cfg, "get_participants", None)) else None
+            av_cache = {}
+            live_hdr = capture_live_header(
+                self.chat, cfg, parts, self.provider, self.chat.getCurrentAccount(),
+                chrome=chrome, avatar_cache=av_cache,
+            )
+            live_ftr = capture_live_footer(self.chat, cfg, self.provider, chrome=chrome)
             feed_pad = dp(10); feed_h = max(1, max_y - min_y) + feed_pad * 2
-            header_h = int(chrome.get("header_h", dp(56)))
+            header_h = int(live_hdr[0].getHeight()) if live_hdr is not None else int(chrome.get("header_h", dp(56)))
             pin_h = dp(48) if cfg.pin_enabled else 0
-            footer_h = measure_dialog_footer_height(width, cfg)
+            footer_h = int(live_ftr[0].getHeight()) if live_ftr is not None else measure_dialog_footer_height(width, cfg)
             screen_h = max(dp(480), disp_h - dp(32))
             canvas_h, top_chrome_h, feed_view_h, feed_draw_y = compute_dialog_viewport(
                 feed_h, header_h, pin_h, footer_h, screen_h,
@@ -793,25 +801,38 @@ class Renderer:
                 if piece.geoms: geoms.extend(shift_geoms(piece.geoms, 0, dy))
                 if collect_anim and piece.anim_slots:
                     anim_slots.extend(clip_and_shift_anim_slots(piece.anim_slots, 0, dy, clip_rect))
-            parts = safe(cfg.get_participants) if callable(getattr(cfg, "get_participants", None)) else None
-            av_cache = {}
-            draw_dialog_header(
-                canvas, width, cfg, parts, self.chat, self.provider,
-                self.chat.getCurrentAccount(), self.ctx, avatar_cache=av_cache,
-                backdrop_bmp=final, chrome=chrome,
-            )
+            if live_hdr is not None:
+                draw_captured_chrome_bar(
+                    canvas, width, 0, live_hdr, tcolor(Theme.key_actionBarDefault, self.provider),
+                    cfg, backdrop_bmp=final, chrome=chrome,
+                )
+            else:
+                draw_dialog_header(
+                    canvas, width, cfg, parts, self.chat, self.provider,
+                    self.chat.getCurrentAccount(), self.ctx, avatar_cache=av_cache,
+                    backdrop_bmp=final, chrome=chrome,
+                )
             if cfg.pin_enabled:
                 draw_pinned_bar(
                     canvas, width, header_h, cfg, self.provider, self.ctx,
                     backdrop_bmp=final, chrome=chrome,
                 )
             draw_top_chrome_shadow(canvas, width, top_chrome_h, self.provider, chrome=chrome)
-            draw_dialog_footer(
-                canvas, width, top_chrome_h + feed_view_h, cfg, self.provider, self.ctx,
-                backdrop_bmp=final, chrome=chrome,
-            )
+            if live_ftr is not None:
+                draw_captured_chrome_bar(
+                    canvas, width, top_chrome_h + feed_view_h, live_ftr,
+                    tcolor(Theme.key_chat_messagePanelBackground, self.provider),
+                    cfg, backdrop_bmp=final, chrome=chrome,
+                )
+            else:
+                draw_dialog_footer(
+                    canvas, width, top_chrome_h + feed_view_h, cfg, self.provider, self.ctx,
+                    backdrop_bmp=final, chrome=chrome,
+                )
             return final, geoms, anim_slots
         finally:
+            if live_hdr is not None and live_hdr[0] is not None: safe(live_hdr[0].recycle)
+            if live_ftr is not None and live_ftr[0] is not None: safe(live_ftr[0].recycle)
             for piece in pieces: safe(piece.bmp.recycle)
     def compose(self, pieces, wallpaper_bmp, collect_anim=False):
         if self._active_dialog_cfg() is not None and not self.collect:

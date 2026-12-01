@@ -104,7 +104,7 @@ class Sheet:
             ("avatar", "Аватар шапки", ("msg_photos",)),
             ("pin", f"Закреплённое сообщение: {pin_s}", ("msg_pin",)),
             ("draft", f"Черновик: {(cfg.draft_text or 'пусто')[:24]}", ("msg_discussion", "msg_edit")),
-            ("panel", f"Панель ввода: {cfg.panel_label()} → {'Классика' if cfg.panel_style == 'floating' else 'Плавающая'}", ("msg_photos",)),
+            ("panel", f"Панель ввода: {cfg.panel_label()}", ("msg_photos",)),
             ("blur", f"Блюр шапки и панели: {cfg.blur_label()}", ("msg_photo_blur", "msg_edit")),
         ]
         def apply_rerender():
@@ -198,7 +198,7 @@ class Sheet:
                     lambda v: (setattr(cfg, "draft_text", v), apply_rerender()),
                 )
             elif act == "panel":
-                cfg.panel_style = "classic" if cfg.panel_style == "floating" else "floating"
+                cfg.panel_style = {"auto": "classic", "classic": "floating", "floating": "auto"}.get(cfg.panel_style, "auto")
                 apply_rerender()
             elif act == "blur":
                 cfg.blur_mode = {"auto": "on", "on": "off", "off": "auto"}.get(cfg.blur_mode, "auto")

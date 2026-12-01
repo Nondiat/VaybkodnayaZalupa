@@ -767,6 +767,8 @@ class TestRGCElyx(unittest.TestCase):
         sig1 = cfg.signature()
         cfg.draft_text = "Уже бегу"
         self.assertNotEqual(cfg.signature(), sig1)
+        self.assertEqual(cfg.panel_style, "auto")
+        self.assertEqual(cfg.panel_label(), "Как в клиенте")
         sig2 = cfg.signature()
         cfg.panel_style = "floating"
         self.assertNotEqual(cfg.signature(), sig2)
@@ -774,13 +776,19 @@ class TestRGCElyx(unittest.TestCase):
         cfg.blur_mode = "off"
         self.assertNotEqual(cfg.signature(), sig3)
 
-        # 6. Verify all 4 entry points exist in plugin/sheet sources
+        # 6. Verify all 4 entry points and live UI capture wiring exist in sources
         plugin_src = (ELYX_SRC / "src" / "plugin.py").read_text(encoding="utf-8")
         sheet_src = (ELYX_SRC / "src" / "sheet.py").read_text(encoding="utf-8")
+        chrome_src = (ELYX_SRC / "src" / "dialog_chrome.py").read_text(encoding="utf-8")
+        renderer_src = (ELYX_SRC / "src" / "renderer.py").read_text(encoding="utf-8")
         self.assertIn('item_id="quotecreate_custom_dialog"', plugin_src)
         self.assertIn('item_id="quotecreate_chat_custom_dialog"', plugin_src)
         self.assertIn('Text("Кастом диалог"', plugin_src)
         self.assertIn("def toggle_dialog_mode(", sheet_src)
+        self.assertIn("def capture_live_header(", chrome_src)
+        self.assertIn("def capture_live_footer(", chrome_src)
+        self.assertIn("capture_live_header(", renderer_src)
+        self.assertIn("capture_live_footer(", renderer_src)
 
 
 if __name__ == "__main__":

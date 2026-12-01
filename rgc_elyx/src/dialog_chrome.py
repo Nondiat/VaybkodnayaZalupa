@@ -1,12 +1,13 @@
 from src.env import (
     ActionBar, AlertDialogBuilder, AndroidUtilities, ApplicationLoader, BackDrawable, Bitmap,
-    BitmapFactory, Canvas, Color, ColorUtils, CUSTOM_PARTICIPANT_PALETTE, ExteraConfig,
-    FileLoader, FrameLayout, Gravity, ImageLoader, Layout, LayoutHelper, LinearLayout,
-    LinearGradient, MotionEvent, OnClickListener, Paint, Path, PorterDuff, PorterDuffColorFilter,
-    Rect, RectF, Shader, SharedConfig, StaticLayout, TextPaint, TextUtils, Theme, Typeface,
-    UniversalView, UniversalViewDelegate, Utilities, View, _avatar_widget_classes, _to_int,
-    alpha, dp, get_private_field, haptic, icon_res, jint, label, linear, new_bitmap, os, plural,
-    pressable, rounded, safe, tcolor, warn,
+    BitmapFactory, Canvas, ChatActivity, Color, ColorUtils, CUSTOM_PARTICIPANT_PALETTE,
+    ExteraConfig, FileLoader, FrameLayout, Gravity, ImageLoader, LaunchActivity, Layout,
+    LayoutHelper, LinearLayout, LinearGradient, Looper, MotionEvent, OnClickListener, Paint,
+    Path, PorterDuff, PorterDuffColorFilter, Rect, RectF, Shader, SharedConfig, StaticLayout,
+    TextPaint, TextUtils, Theme, Typeface, UniversalView, UniversalViewDelegate, Utilities,
+    View, _avatar_widget_classes, _to_int, alpha, dp, get_private_field, haptic, icon_res,
+    jint, label, linear, new_bitmap, os, plural, pressable, rounded, run_on_ui_thread, safe,
+    tcolor, threading, warn,
 )
 from src.proxies import (Dismiss, Drawer)
 from src.masks import (shift_anim_slots)
@@ -48,7 +49,7 @@ class DialogChromeConfig:
         self.pin_thumb_path = ""
         self.pin_count = 1
         self.pin_index = 1
-        self.panel_style = "classic"  # "classic" | "floating"
+        self.panel_style = "auto"  # "auto" (live client UI) | "classic" | "floating"
         self.blur_mode = "auto"  # "auto" | "on" | "off"
         self.frame_mode = "screen"  # "screen" | "full" | "custom"
         self.crop_top = 0.0
@@ -177,7 +178,7 @@ class DialogChromeConfig:
         return {"screen": "Экран", "full": "Всё", "custom": "Границы"}.get(self.frame_mode, "Экран")
 
     def panel_label(self):
-        return "Плавающая" if self.panel_style == "floating" else "Классика"
+        return {"auto": "Как в клиенте", "classic": "Классика", "floating": "Плавающая"}.get(self.panel_style, "Как в клиенте")
 
     def blur_label(self):
         return {"auto": "Авто", "on": "Вкл", "off": "Выкл"}.get(self.blur_mode, "Авто")
@@ -250,9 +251,13 @@ def compute_aspect_fit_bounds(cx, cy, max_size, intrinsic_w, intrinsic_h):
     iw = float(intrinsic_w or 0)
     ih = float(intrinsic_h or 0)
     if iw > 0.0 and ih > 0.0:
-        scale = min(sz / iw, sz / ih)
-        w = max(2.0, iw * scale)
-        h = max(2.0, ih * scale)
+        ar = iw / ih
+        if 0.4 <= ar <= 2.5:
+            scale = min(sz / iw, sz / ih)
+            w = max(2.0, iw * scale)
+            h = max(2.0, ih * scale)
+        else:
+            w = h = sz
     else:
         w = h = sz
     l = int(round(float(cx) - w * 0.5))
@@ -281,6 +286,100 @@ def clip_and_shift_anim_slots(slots, dx, dy, clip_rect):
     return out
 
 
+def _run_on_ui_sync(fn, timeout=1.5):
+    """Execute fn() synchronously on the Android main UI thread without deadlocking if already on UI thread."""
+    on_main = bool(safe(lambda: Looper.myLooper() == Looper.getMainLooper(), False))
+    if on_main:
+        try:
+            return fn()
+        except Exception as e:
+            warn("ui sync", e)
+            return None
+    done = threading.Event()
+    box = [None]
+
+    def _task():
+        try:
+            box[0] = fn()
+        except Exception as e:
+            warn("ui sync", e)
+        finally:
+            done.set()
+
+    run_on_ui_thread(_task)
+    if not done.wait(timeout):
+        return None
+    return box[0]
+
+
+def _find_live_chat(chat):
+    """Find a live laid-out ChatActivity (either chat itself or from LaunchActivity's fragment stack)."""
+    if chat is not None and not getattr(chat, "is_custom_chat", False):
+        ab = safe(chat.getActionBar)
+        if ab is not None and (safe(ab.getWidth, 0) or 0) > 0:
+            return chat
+    inst = safe(lambda: LaunchActivity.instance)
+    if inst is not None:
+        layout = safe(inst.getActionBarLayout)
+        stack = safe(layout.getFragmentStack) if layout is not None else None
+        if stack is not None:
+            n = int(safe(stack.size, 0) or 0)
+            for i in range(n - 1, -1, -1):
+                frag = safe(lambda idx=i: stack.get(idx))
+                if frag is not None and isinstance(frag, ChatActivity):
+                    ab = safe(frag.getActionBar)
+                    if ab is not None and (safe(ab.getWidth, 0) or 0) > 0:
+                        return frag
+    return None
+
+
+def _rect_in_ancestor(view, ancestor):
+    """Compute (left, top, right, bottom) of view in ancestor's coordinate system."""
+    if view is None or ancestor is None:
+        return None
+    w = int(safe(view.getWidth, 0) or 0)
+    h = int(safe(view.getHeight, 0) or 0)
+    if w <= 0 or h <= 0:
+        return None
+    x = 0.0
+    y = 0.0
+    cur = view
+    for _ in range(16):
+        if cur is None:
+            return None
+        if cur == ancestor:
+            l = int(round(x))
+            t = int(round(y))
+            return l, t, l + w, t + h
+        x += float(safe(cur.getLeft, 0) or 0) + float(safe(cur.getTranslationX, 0.0) or 0.0)
+        y += float(safe(cur.getTop, 0) or 0) + float(safe(cur.getTranslationY, 0.0) or 0.0)
+        parent = safe(cur.getParent)
+        if parent is None:
+            return None
+        if hasattr(parent, "getScrollX"):
+            x -= float(safe(parent.getScrollX, 0) or 0)
+            y -= float(safe(parent.getScrollY, 0) or 0)
+        cur = parent
+    return None
+
+
+def _sample_region_alpha(bmp, points):
+    """Return max alpha (0..255) across normalized (fx, fy) sample points on bmp."""
+    if bmp is None or safe(bmp.isRecycled, True):
+        return 0
+    bw, bh = int(safe(bmp.getWidth, 0) or 0), int(safe(bmp.getHeight, 0) or 0)
+    if bw <= 0 or bh <= 0:
+        return 0
+    best = 0
+    for fx, fy in points:
+        px = max(0, min(bw - 1, int(round(fx * (bw - 1)))))
+        py = max(0, min(bh - 1, int(round(fy * (bh - 1)))))
+        a = (int(safe(lambda x=px, y=py: bmp.getPixel(x, y), 0) or 0) >> 24) & 0xFF
+        if a > best:
+            best = a
+    return best
+
+
 def _theme_col(key_name, provider, fallback):
     key = getattr(Theme, key_name, None)
     if key is None:
@@ -304,35 +403,8 @@ def _regular_typeface():
     return tf if tf is not None else Typeface.DEFAULT
 
 
-def _clone_drawable(dr):
-    if dr is None:
-        return None
-    cs = safe(dr.getConstantState)
-    if cs is None:
-        return None
-    cloned = safe(lambda: cs.newDrawable())
-    if cloned is None:
-        return None
-    return safe(cloned.mutate) or cloned
-
-
-def _extract_view_drawable(view):
-    if view is None:
-        return None
-    dr = safe(view.getDrawable) if hasattr(view, "getDrawable") else None
-    if dr is None and hasattr(view, "getIconView"):
-        iv = safe(view.getIconView)
-        if iv is not None:
-            dr = safe(iv.getDrawable)
-    if dr is None:
-        iv = safe(lambda: get_private_field(view, "iconView"))
-        if iv is not None:
-            dr = safe(iv.getDrawable)
-    return _clone_drawable(dr)
-
-
 def probe_client_chrome(chat, provider=None):
-    """Safely inspect live Telegram/exteraGram chrome metrics, ExteraConfig styling, and cloned native icon drawables."""
+    """Safely inspect Telegram/exteraGram chrome metrics and ExteraConfig styling (no risky drawable cloning)."""
     header_h = _to_int(safe(lambda: ActionBar.getCurrentActionBarHeight(), 0), 0)
     if header_h < dp(44) or header_h > dp(80):
         header_h = dp(56)
@@ -351,7 +423,6 @@ def probe_client_chrome(chat, provider=None):
             ac = safe(lambda: getattr(ExteraConfig, "avatarCorners", None), None)
             if ac is not None:
                 try:
-                    # ExteraConfig.avatarCorners is 0..28 where 28 is full circle
                     frac = max(0.0, min(1.0, float(ac) / 28.0))
                     avatar_radius_dp = 21.0 * frac
                 except Exception:
@@ -360,35 +431,11 @@ def probe_client_chrome(chat, provider=None):
         if ex_blur is not None:
             blur_enabled = blur_enabled or bool(ex_blur)
 
-    icons = {}
-    if chat is not None and not getattr(chat, "is_custom_chat", False):
-        ab = safe(chat.getActionBar)
-        if ab is not None:
-            back_btn = safe(lambda: get_private_field(ab, "backButtonImageView"))
-            back_dr = _extract_view_drawable(back_btn)
-            if back_dr is not None:
-                icons["back"] = back_dr
-        enter = safe(chat.getChatActivityEnterView) or safe(lambda: get_private_field(chat, "chatActivityEnterView"))
-        if enter is not None:
-            for key, field_names in (
-                ("emoji", ("emojiButton",)),
-                ("attach", ("attachButton",)),
-                ("send", ("sendButton",)),
-                ("mic", ("audioVideoButtonContainer", "recordCircle")),
-            ):
-                for fname in field_names:
-                    v = safe(lambda fn=fname: get_private_field(enter, fn))
-                    dr = _extract_view_drawable(v)
-                    if dr is not None:
-                        icons[key] = dr
-                        break
-
     return {
         "header_h": header_h,
         "blur": blur_enabled,
         "disable_dividers": disable_dividers,
         "avatar_radius_dp": avatar_radius_dp,
-        "icons": icons,
     }
 
 
@@ -451,15 +498,14 @@ def _draw_frosted_backdrop(canvas, backdrop_bmp, l, t, r, b, tint_col, blur_on=T
         canvas.restore()
 
 
-def _draw_crisp_icon(canvas, ctx, res_id, cx, cy, max_size, color, live_drawable=None):
-    """Draw native Android drawable preserving intrinsic aspect ratio (no squashing) with optional live-cloned icon."""
-    dr = _clone_drawable(live_drawable) if live_drawable is not None else None
-    if dr is None and res_id and ctx is not None:
-        raw = safe(lambda: ctx.getDrawable(res_id))
-        if raw is not None:
-            dr = safe(raw.mutate) or raw
-    if dr is None:
+def _draw_crisp_icon(canvas, ctx, res_id, cx, cy, max_size, color):
+    """Draw a clean R.drawable icon preserving aspect ratio inside max_size (never stretches or shifts off-center)."""
+    if not res_id or ctx is None:
         return False
+    raw = safe(lambda: ctx.getDrawable(res_id))
+    if raw is None:
+        return False
+    dr = safe(raw.mutate) or raw
     iw = safe(dr.getIntrinsicWidth, 0) or 0
     ih = safe(dr.getIntrinsicHeight, 0) or 0
     bl, bt, br, bb = compute_aspect_fit_bounds(cx, cy, max_size, iw, ih)
@@ -468,10 +514,7 @@ def _draw_crisp_icon(canvas, ctx, res_id, cx, cy, max_size, color, live_drawable
     return True
 
 
-def _draw_back_arrow(canvas, ctx, cx, cy, size, color, live_drawable=None):
-    if live_drawable is not None:
-        if _draw_crisp_icon(canvas, ctx, 0, cx, cy, size, color, live_drawable=live_drawable):
-            return
+def _draw_back_arrow(canvas, ctx, cx, cy, size, color):
     if BackDrawable is not None:
         bd = safe(lambda: BackDrawable(False))
         if bd is not None:
@@ -491,7 +534,6 @@ def _draw_back_arrow(canvas, ctx, cx, cy, size, color, live_drawable=None):
                 return
     if _draw_crisp_icon(canvas, ctx, icon_res("ic_ab_back", "msg_arrow_back"), cx, cy, size, color):
         return
-    # Pure crisp vector fallback
     p = Paint(Paint.ANTI_ALIAS_FLAG)
     p.setColor(jint(color))
     p.setStyle(Paint.Style.STROKE)
@@ -505,7 +547,6 @@ def _draw_back_arrow(canvas, ctx, cx, cy, size, color, live_drawable=None):
 
 
 def _draw_pin_list_vector(canvas, cx, cy, color):
-    """Crisp Telegram-style multi-pin list icon fallback."""
     p = Paint(Paint.ANTI_ALIAS_FLAG)
     p.setColor(jint(color))
     p.setStyle(Paint.Style.STROKE)
@@ -516,7 +557,6 @@ def _draw_pin_list_vector(canvas, cx, cy, color):
     canvas.drawLine(lx0, float(cy - dp(4.5)), lx1, float(cy - dp(4.5)), p)
     canvas.drawLine(lx0, float(cy), lx1, float(cy), p)
     canvas.drawLine(lx0, float(cy + dp(4.5)), float(cx - dp(1)), float(cy + dp(4.5)), p)
-    # Mini pin silhouette on right
     fill = Paint(Paint.ANTI_ALIAS_FLAG)
     fill.setColor(jint(color))
     canvas.drawCircle(float(cx + dp(6.2)), float(cy - dp(2.0)), float(dp(2.3)), fill)
@@ -524,19 +564,16 @@ def _draw_pin_list_vector(canvas, cx, cy, color):
 
 
 def _draw_typing_dots(canvas, x_left, cy, color):
-    """Draw Telegram's crisp 3-dot typing indicator before 'печатает...' / 'записывает...'."""
     p = Paint(Paint.ANTI_ALIAS_FLAG)
     r = float(dp(1.7))
     gap = float(dp(4.8))
-    alphas = (0.95, 0.72, 0.48)
-    for i, a in enumerate(alphas):
+    for i, a in enumerate((0.95, 0.72, 0.48)):
         p.setColor(jint(alpha(color, a)))
         canvas.drawCircle(float(x_left + r + i * gap), float(cy + dp(0.8)), r, p)
     return int(round(dp(17.5)))
 
 
-def _draw_peer_badge(canvas, ctx, peer_obj, x_left, cy, title_col, accent_col):
-    """Draw verified or premium badge right after the chat title if peer_obj has those flags."""
+def _draw_peer_badge(canvas, ctx, peer_obj, x_left, cy, accent_col):
     if peer_obj is None:
         return 0
     if bool(getattr(peer_obj, "verified", False)):
@@ -664,7 +701,6 @@ def _draw_peer_avatar_circle(canvas, cx, cy, radius, avatar_path, peer_obj, fall
                     if fp is not None and fp.exists() and fp.length() > 0:
                         if _draw_path_file(str(fp.getAbsolutePath())):
                             return
-                # Check ImageLoader RAM cache before falling back to AvatarDrawable
                 vol_id = getattr(loc, "volume_id", 0)
                 loc_id = getattr(loc, "local_id", 0)
                 if vol_id or loc_id:
@@ -697,6 +733,334 @@ def _draw_peer_avatar_circle(canvas, cx, cy, radius, avatar_path, peer_obj, fall
     _draw_monogram_avatar(canvas, cx, cy, radius, fallback_name, seed_id, corner_radius_px=corner_radius_px)
 
 
+def capture_live_header(chat, cfg, participants, provider, account, chrome=None, avatar_cache=None):
+    """Snapshot the REAL live Telegram/exteraGram ActionBar (without status bar), atomically applying custom edits in try/finally.
+
+    Returns (bmp, needs_backdrop) or None if no live ActionBar is available.
+    """
+    live = _find_live_chat(chat)
+    if live is None:
+        return None
+    same_chat = (live is chat)
+    want_title = cfg.effective_title(participants, chat)
+    want_status = cfg.effective_status(participants, chat)
+    av_path, av_peer, av_name, av_seed = cfg.effective_avatar(participants, chat)
+    live_peer = safe(live.getCurrentChat) or safe(live.getCurrentUser)
+    live_peer_id = abs(_to_int(getattr(live_peer, "id", 0), 0)) if live_peer is not None else 0
+    want_peer_id = abs(_to_int(getattr(av_peer, "id", 0), 0)) if av_peer is not None else 0
+    live_is_group = safe(live.getCurrentChat) is not None
+    need_type_swap = (cfg.chat_type == "group") != live_is_group
+    need_avatar_swap = bool(
+        cfg.avatar_manual
+        or not same_chat
+        or need_type_swap
+        or (av_path and os.path.isfile(av_path))
+        or (want_peer_id and want_peer_id != live_peer_id)
+        or (av_peer is None and live_peer_id > 0)
+    )
+    need_status_swap = bool(cfg.status_manual or not same_chat or need_type_swap)
+
+    def _capture():
+        ab = safe(live.getActionBar)
+        if ab is None:
+            return None
+        ab_w = int(safe(ab.getWidth, 0) or 0)
+        ab_h = int(safe(ab.getHeight, 0) or 0)
+        if ab_w <= 0 or ab_h <= 0:
+            return None
+        occupy = bool(safe(ab.getOccupyStatusBar, True))
+        sb_h = int(safe(lambda: AndroidUtilities.statusBarHeight, 0) or 0) if occupy else 0
+        vis_h = ab_h - sb_h
+        if vis_h < dp(40):
+            sb_h = 0
+            vis_h = ab_h
+        max_h = max(dp(56), int((chrome or {}).get("header_h", dp(56)))) + dp(12)
+        if vis_h > max_h:
+            vis_h = int((chrome or {}).get("header_h", dp(56)))
+
+        restores = []
+
+        def _save_vis(v, new_vis):
+            if v is None:
+                return
+            orig = safe(v.getVisibility)
+            if orig is not None and orig != new_vis:
+                safe(lambda: v.setVisibility(jint(new_vis)))
+                restores.append(lambda view=v, ov=orig: safe(lambda: view.setVisibility(jint(ov))))
+
+        try:
+            # Hide multi-select ActionMode overlay if active so normal chat header renders cleanly
+            am = safe(lambda: get_private_field(ab, "actionMode"))
+            am_top = safe(lambda: get_private_field(ab, "actionModeTop"))
+            if am is not None:
+                _save_vis(am, View.GONE)
+            if am_top is not None:
+                _save_vis(am_top, View.GONE)
+            menu_v = safe(lambda: get_private_field(ab, "menu"))
+            if menu_v is not None and safe(menu_v.getVisibility) != View.VISIBLE:
+                _save_vis(menu_v, View.VISIBLE)
+            back_v = safe(lambda: get_private_field(ab, "backButtonImageView"))
+            if back_v is not None and safe(back_v.getVisibility) != View.VISIBLE:
+                _save_vis(back_v, View.VISIBLE)
+
+            av_cont = safe(lambda: get_private_field(live, "avatarContainer"))
+            av_rect = None
+            if av_cont is not None:
+                if safe(av_cont.getVisibility) != View.VISIBLE:
+                    _save_vis(av_cont, View.VISIBLE)
+                title_v = safe(av_cont.getTitleTextView) or safe(lambda: get_private_field(av_cont, "titleTextView"))
+                sub_v = safe(av_cont.getSubtitleTextView) or safe(lambda: get_private_field(av_cont, "subtitleTextView"))
+                av_v = safe(av_cont.getAvatarImageView) or safe(lambda: get_private_field(av_cont, "avatarImageView"))
+
+                if title_v is not None:
+                    orig_t = safe(title_v.getText)
+                    if str(orig_t or "").strip() != want_title:
+                        orig_rd = safe(title_v.getRightDrawable)
+                        orig_rd2 = safe(title_v.getRightDrawable2)
+                        if cfg.title_manual or not same_chat or need_avatar_swap:
+                            safe(lambda: title_v.setRightDrawable(None))
+                            safe(lambda: title_v.setRightDrawable2(None))
+                        safe(lambda: title_v.setText(want_title))
+                        def _restore_title(tv=title_v, ot=orig_t, ord1=orig_rd, ord2=orig_rd2):
+                            safe(lambda: tv.setRightDrawable(ord1))
+                            safe(lambda: tv.setRightDrawable2(ord2))
+                            safe(lambda: tv.setText(ot))
+                        restores.append(_restore_title)
+
+                if sub_v is not None and need_status_swap:
+                    orig_s = safe(sub_v.getText)
+                    orig_sv = safe(sub_v.getVisibility)
+                    if want_status:
+                        safe(lambda: sub_v.setVisibility(jint(View.VISIBLE)))
+                        if not safe(lambda: (sub_v.setText(want_status, False), True), False):
+                            safe(lambda: sub_v.setText(want_status))
+                    else:
+                        safe(lambda: sub_v.setVisibility(jint(View.GONE)))
+                    def _restore_sub(sv=sub_v, os_t=orig_s, os_v=orig_sv):
+                        if not safe(lambda: (sv.setText(os_t, False), True), False):
+                            safe(lambda: sv.setText(os_t))
+                        if os_v is not None:
+                            safe(lambda: sv.setVisibility(jint(os_v)))
+                    restores.append(_restore_sub)
+
+                if av_v is not None and need_avatar_swap:
+                    r = _rect_in_ancestor(av_v, ab)
+                    if r is not None:
+                        av_rect = (r[0], r[1] - sb_h, r[2], r[3] - sb_h)
+                        _save_vis(av_v, View.INVISIBLE)
+
+            # Toggle call icon for PM vs Group if live ChatActivity has callItem
+            call_item = safe(lambda: get_private_field(live, "callItem"))
+            if call_item is not None and need_type_swap:
+                _save_vis(call_item, View.VISIBLE if cfg.chat_type == "pm" else View.GONE)
+
+            bmp = new_bitmap(ab_w, vis_h)
+            c = Canvas(bmp)
+            c.save()
+            c.translate(0.0, float(-sb_h))
+            ab.draw(c)
+            c.restore()
+
+            if av_rect is not None and av_rect[2] > av_rect[0] and av_rect[3] > av_rect[1]:
+                cx = (av_rect[0] + av_rect[2]) * 0.5
+                cy = (av_rect[1] + av_rect[3]) * 0.5
+                rad = min(av_rect[2] - av_rect[0], av_rect[3] - av_rect[1]) * 0.5
+                ex_rad_dp = (chrome or {}).get("avatar_radius_dp", None)
+                corner_px = dp(ex_rad_dp) if ex_rad_dp is not None else None
+                _draw_peer_avatar_circle(
+                    c, cx, cy, rad, av_path, av_peer, av_name, av_seed, account,
+                    avatar_cache=avatar_cache, corner_radius_px=corner_px,
+                )
+
+            edge_a = _sample_region_alpha(bmp, ((0.02, 0.10), (0.50, 0.08), (0.98, 0.10), (0.50, 0.92)))
+            needs_backdrop = edge_a < 235
+            return bmp, needs_backdrop
+        except Exception as e:
+            warn("live header capture", e)
+            return None
+        finally:
+            for fn in reversed(restores):
+                safe(fn)
+
+    return _run_on_ui_sync(_capture)
+
+
+def capture_live_footer(chat, cfg, provider, chrome=None):
+    """Snapshot the REAL live Telegram/exteraGram ChatActivityEnterView (zero TextWatcher side-effects).
+
+    Returns (bmp, needs_backdrop) or None if unavailable or user explicitly forced classic/floating fallback.
+    """
+    if getattr(cfg, "panel_style", "auto") != "auto":
+        return None
+    live = _find_live_chat(chat)
+    if live is None:
+        return None
+    want_draft = str(getattr(cfg, "draft_text", "") or "").strip()
+
+    def _capture():
+        enter = safe(live.getChatActivityEnterView) or safe(lambda: get_private_field(live, "chatActivityEnterView"))
+        if enter is None or safe(enter.getVisibility) != View.VISIBLE:
+            return None
+        ew = int(safe(enter.getWidth, 0) or 0)
+        eh = int(safe(enter.getHeight, 0) or 0)
+        if ew <= 0 or eh <= 0:
+            return None
+        edit_v = safe(enter.getEditField) or safe(lambda: get_private_field(enter, "messageEditText"))
+        if edit_v is None or safe(edit_v.getVisibility) != View.VISIBLE:
+            return None
+        edit_rect = _rect_in_ancestor(edit_v, enter)
+        if edit_rect is None:
+            return None
+
+        # Determine clean vertical slice excluding any active reply/edit topView & system nav bar padding
+        crop_y0 = 0
+        top_v = safe(lambda: get_private_field(enter, "topView"))
+        if top_v is not None and safe(top_v.getVisibility) == View.VISIBLE and (safe(top_v.getHeight, 0) or 0) > 0:
+            tr = _rect_in_ancestor(top_v, enter)
+            if tr is not None and tr[3] > 0 and tr[3] < edit_rect[1] + dp(4):
+                crop_y0 = tr[3]
+
+        emoji_v = safe(lambda: get_private_field(enter, "emojiButton"))
+        em_rect = _rect_in_ancestor(emoji_v, enter) if (emoji_v is not None and safe(emoji_v.getVisibility) == View.VISIBLE) else None
+        row_top = min(edit_rect[1], em_rect[1]) if em_rect is not None else edit_rect[1]
+        row_bot = max(edit_rect[3], em_rect[3]) if em_rect is not None else edit_rect[3]
+        if crop_y0 == 0 and row_top > dp(20):
+            crop_y0 = max(0, row_top - dp(8))
+        pad_bot = max(0, int(safe(enter.getPaddingBottom, 0) or 0))
+        crop_y1 = eh - pad_bot if pad_bot > 0 else eh
+        if crop_y1 - row_bot > dp(18):
+            crop_y1 = min(eh, row_bot + dp(10))
+        vis_h = crop_y1 - crop_y0
+        if vis_h < dp(42) or vis_h > dp(180):
+            return None
+
+        cur_txt = str(safe(edit_v.getText, "") or "").strip()
+        need_draft_swap = (want_draft != cur_txt)
+        restores = []
+
+        def _save_state(v, vis=None, a=None, sc=None):
+            if v is None:
+                return
+            ov = safe(v.getVisibility)
+            oa = safe(v.getAlpha)
+            osx = safe(v.getScaleX)
+            osy = safe(v.getScaleY)
+            if vis is not None:
+                safe(lambda: v.setVisibility(jint(vis)))
+            if a is not None:
+                safe(lambda: v.setAlpha(float(a)))
+            if sc is not None:
+                safe(lambda: (v.setScaleX(float(sc)), v.setScaleY(float(sc))))
+            def _rest(view=v, v0=ov, a0=oa, sx0=osx, sy0=osy):
+                if v0 is not None:
+                    safe(lambda: view.setVisibility(jint(v0)))
+                if a0 is not None:
+                    safe(lambda: view.setAlpha(float(a0)))
+                if sx0 is not None:
+                    safe(lambda: view.setScaleX(float(sx0)))
+                if sy0 is not None:
+                    safe(lambda: view.setScaleY(float(sy0)))
+            restores.append(_rest)
+
+        try:
+            orig_cursor = safe(edit_v.isCursorVisible, True)
+            safe(lambda: edit_v.setCursorVisible(False))
+            restores.append(lambda ev=edit_v, oc=orig_cursor: safe(lambda: ev.setCursorVisible(bool(oc))))
+
+            if need_draft_swap:
+                # Hide real EditText instead of calling setText() so zero TextWatchers/typing/drafts fire
+                _save_state(edit_v, vis=View.INVISIBLE)
+                send_v = safe(lambda: get_private_field(enter, "sendButton"))
+                attach_v = safe(lambda: get_private_field(enter, "attachButton"))
+                av_v = safe(lambda: get_private_field(enter, "audioVideoButtonContainer"))
+                if want_draft:
+                    _save_state(attach_v, vis=View.INVISIBLE)
+                    _save_state(av_v, vis=View.INVISIBLE)
+                    _save_state(send_v, vis=View.VISIBLE, a=1.0, sc=1.0)
+                else:
+                    _save_state(send_v, vis=View.INVISIBLE)
+                    _save_state(attach_v, vis=View.VISIBLE, a=1.0, sc=1.0)
+                    _save_state(av_v, vis=View.VISIBLE, a=1.0, sc=1.0)
+
+            bmp = new_bitmap(ew, vis_h)
+            c = Canvas(bmp)
+            c.save()
+            c.translate(0.0, float(-crop_y0))
+            enter.draw(c)
+            c.restore()
+
+            # Sample background alpha BEFORE painting custom draft/hint glyphs so text strokes never skew detection
+            center_a = _sample_region_alpha(bmp, ((0.35, 0.22), (0.50, 0.50), (0.65, 0.78)))
+            needs_backdrop = center_a < 35
+
+            if need_draft_swap:
+                el, et, er, eb = edit_rect[0], edit_rect[1] - crop_y0, edit_rect[2], edit_rect[3] - crop_y0
+                pl = int(safe(edit_v.getPaddingLeft, 0) or 0)
+                pr = int(safe(edit_v.getPaddingRight, 0) or 0)
+                tx_l = el + pl
+                tx_w = max(dp(40), (er - pr) - tx_l)
+                tsize = float(safe(edit_v.getTextSize, dp(18.0)) or dp(18.0))
+                tf = safe(edit_v.getTypeface) or _regular_typeface()
+                if want_draft:
+                    tcol = safe(edit_v.getCurrentTextColor, None)
+                    if tcol is None:
+                        tcol = _theme_col("key_chat_messagePanelText", provider, Color.WHITE)
+                    tp, sl = _build_draft_layout(want_draft, tsize, tx_w, tcol, max_lines=2)
+                    if tp is not None:
+                        safe(lambda: tp.setTypeface(tf))
+                    if sl is not None:
+                        th = float(safe(sl.getHeight, dp(22)) or dp(22))
+                        ty = et + max(0.0, ((eb - et) - th) * 0.5)
+                        c.save()
+                        try:
+                            c.clipRect(float(tx_l), float(max(0, et)), float(tx_l + tx_w), float(min(vis_h, eb)))
+                            c.translate(float(tx_l), float(ty))
+                            sl.draw(c)
+                        finally:
+                            c.restore()
+                else:
+                    hcol = safe(edit_v.getCurrentHintTextColor, None)
+                    if hcol is None:
+                        hcol = _theme_col("key_chat_messagePanelHint", provider, alpha(Color.WHITE, 0.5))
+                    hint_txt = str(safe(edit_v.getHint, "") or "").strip() or "Сообщение"
+                    tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
+                    tp.setColor(jint(hcol))
+                    tp.setTextSize(tsize)
+                    tp.setTypeface(tf)
+                    shown = _ellipsize_text(hint_txt, tp, tx_w)
+                    fm = tp.getFontMetrics()
+                    cy_e = (et + eb) * 0.5
+                    c.drawText(shown, float(tx_l), float(cy_e - (fm.ascent + fm.descent) * 0.5), tp)
+
+            return bmp, needs_backdrop
+        except Exception as e:
+            warn("live footer capture", e)
+            return None
+        finally:
+            for fn in reversed(restores):
+                safe(fn)
+
+    return _run_on_ui_sync(_capture)
+
+
+def draw_captured_chrome_bar(canvas, width, y_top, captured, tint_col, cfg, backdrop_bmp=None, chrome=None):
+    """Composite a live-captured ActionBar or ChatActivityEnterView bitmap onto canvas (adding frosted backdrop if needed)."""
+    bmp, needs_backdrop = captured
+    bw = max(1, int(bmp.getWidth()))
+    bh = max(1, int(bmp.getHeight()))
+    if needs_backdrop:
+        _draw_frosted_backdrop(
+            canvas, backdrop_bmp, 0, y_top, width, y_top + bh, tint_col,
+            blur_on=_should_blur(cfg, chrome),
+        )
+    bp = Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG)
+    if bw == width:
+        canvas.drawBitmap(bmp, 0.0, float(y_top), bp)
+    else:
+        canvas.drawBitmap(bmp, Rect(0, 0, bw, bh), Rect(0, int(y_top), int(width), int(y_top + bh)), bp)
+    return bh
+
+
 def draw_top_chrome_shadow(canvas, width, y_top, provider, chrome=None):
     """Draw Telegram's subtle elevation shadow + hairline directly below header (or pinned bar)."""
     disable_div = bool(chrome.get("disable_dividers", False)) if chrome else False
@@ -705,23 +1069,17 @@ def draw_top_chrome_shadow(canvas, width, y_top, provider, chrome=None):
         div_p = Paint()
         div_p.setColor(jint(alpha(div_col, 0.72)))
         canvas.drawRect(0.0, float(y_top - max(1, dp(0.5))), float(width), float(y_top), div_p)
-    sh_dr = safe(lambda: getattr(Theme, "headerShadowDrawable", None))
     sh_h = dp(3)
-    if sh_dr is not None:
-        cloned = _clone_drawable(sh_dr) or sh_dr
-        ok = safe(lambda: (cloned.setBounds(jint(0), jint(y_top), jint(width), jint(y_top + sh_h)), cloned.draw(canvas), True), False)
-        if ok:
-            return
     sp = Paint()
     sp.setShader(LinearGradient(
         0.0, float(y_top), 0.0, float(y_top + sh_h),
-        jint(Color.argb(0x20, 0, 0, 0)), jint(0), Shader.TileMode.CLAMP,
+        jint(Color.argb(0x1E, 0, 0, 0)), jint(0), Shader.TileMode.CLAMP,
     ))
     canvas.drawRect(0.0, float(y_top), float(width), float(y_top + sh_h), sp)
 
 
 def draw_dialog_header(canvas, width, cfg, participants, chat, provider, account, ctx, avatar_cache=None, backdrop_bmp=None, chrome=None):
-    """Draw authentic Telegram/exteraGram ActionBar header (no Android status bar). Returns header height in px."""
+    """Fallback authentic Telegram/exteraGram ActionBar header when no live ChatActivity is attached."""
     header_h = int(chrome.get("header_h", dp(56))) if chrome else dp(56)
     bg_col = _theme_col("key_actionBarDefault", provider, Color.rgb(0x21, 0x2D, 0x3B))
     title_col = _theme_col("key_actionBarDefaultTitle", provider, Color.WHITE)
@@ -731,7 +1089,6 @@ def draw_dialog_header(canvas, width, cfg, participants, chat, provider, account
         "key_chat_status", provider,
         _theme_col("key_windowBackgroundWhiteBlueText", provider, Color.rgb(0x52, 0xA8, 0xF5)),
     )
-    # Contrast guard for Classic Blue ActionBar theme where blue-on-blue online status would be illegible
     contrast = safe(lambda: float(ColorUtils.calculateContrast(jint(raw_online_col | 0xFF000000), jint(bg_col | 0xFF000000))), 3.5)
     online_col = raw_online_col if contrast >= 2.2 else title_col
     badge_col = _theme_col("key_chats_verifiedBackground", provider, online_col)
@@ -742,11 +1099,10 @@ def draw_dialog_header(canvas, width, cfg, participants, chat, provider, account
     _draw_frosted_backdrop(canvas, backdrop_bmp, 0, 0, width, header_h, bg_col, blur_on=blur_on)
 
     cy = header_h / 2.0
-    icons = chrome.get("icons", {}) if chrome else {}
-    _draw_back_arrow(canvas, ctx, dp(28), cy, dp(24), icon_col, live_drawable=icons.get("back"))
+    _draw_back_arrow(canvas, ctx, dp(28), cy, dp(24), icon_col)
 
     av_path, av_peer, av_name, av_seed = cfg.effective_avatar(participants, chat)
-    av_rad_px = dp(21)  # 42dp exact ChatAvatarContainer size
+    av_rad_px = dp(21)
     ex_rad_dp = chrome.get("avatar_radius_dp", None) if chrome else None
     corner_px = dp(ex_rad_dp) if ex_rad_dp is not None else None
     _draw_peer_avatar_circle(
@@ -754,7 +1110,6 @@ def draw_dialog_header(canvas, width, cfg, participants, chat, provider, account
         avatar_cache=avatar_cache, corner_radius_px=corner_px,
     )
 
-    # Right ActionBarMenuItem 48dp slots
     _draw_crisp_icon(canvas, ctx, icon_res("ic_ab_other", "msg_more"), width - dp(24), cy, dp(24), icon_col)
     if cfg.chat_type == "pm":
         _draw_crisp_icon(canvas, ctx, icon_res("ic_call", "msg_calls"), width - dp(72), cy, dp(23), icon_col)
@@ -798,7 +1153,7 @@ def draw_dialog_header(canvas, width, cfg, participants, chat, provider, account
         s_y = s_cy - (sfm.ascent + sfm.descent) / 2.0
         canvas.drawText(shown_title, float(text_left), float(t_y), tp_title)
         if has_badge:
-            _draw_peer_badge(canvas, ctx, av_peer, int(round(text_left + title_w + dp(4))), t_cy, title_col, badge_col)
+            _draw_peer_badge(canvas, ctx, av_peer, int(round(text_left + title_w + dp(4))), t_cy, badge_col)
 
         sub_x = text_left
         sub_max_w = max_w
@@ -813,7 +1168,7 @@ def draw_dialog_header(canvas, width, cfg, participants, chat, provider, account
         t_y = cy - (tfm.ascent + tfm.descent) / 2.0
         canvas.drawText(shown_title, float(text_left), float(t_y), tp_title)
         if has_badge:
-            _draw_peer_badge(canvas, ctx, av_peer, int(round(text_left + title_w + dp(4))), cy, title_col, badge_col)
+            _draw_peer_badge(canvas, ctx, av_peer, int(round(text_left + title_w + dp(4))), cy, badge_col)
 
     return header_h
 
@@ -842,13 +1197,11 @@ def draw_pinned_bar(canvas, width, y_top, cfg, provider, ctx, backdrop_bmp=None,
     blur_on = _should_blur(cfg, chrome)
     _draw_frosted_backdrop(canvas, backdrop_bmp, 0, y_top, width, y_top + pin_h, bg_col, blur_on=blur_on)
 
-    # Hairline separating ActionBar and PinnedBar
     if not (chrome and chrome.get("disable_dividers", False)):
         div_p = Paint()
         div_p.setColor(jint(alpha(div_col, 0.72)))
         canvas.drawRect(0.0, float(y_top), float(width), float(y_top + max(1, dp(0.5))), div_p)
 
-    # Left vertical bar (solid for 1 pin; 2 or 3 native segments for multi-pin)
     cnt = max(1, int(cfg.pin_count or 1))
     idx = max(1, min(cnt, int(cfg.pin_index or cnt)))
     bar_x = float(dp(10))
@@ -877,7 +1230,6 @@ def draw_pinned_bar(canvas, width, y_top, cfg, provider, ctx, backdrop_bmp=None,
             canvas.drawRoundRect(RectF(bar_x, sy0, bar_x + bar_w, sy1), bar_r, bar_r, seg_p)
 
     text_left = dp(20)
-    # Optional 32x32 rounded thumbnail if pinned message has media
     thumb_path = str(getattr(cfg, "pin_thumb_path", "") or "")
     if thumb_path and os.path.isfile(thumb_path):
         tbmp = safe(lambda: BitmapFactory.decodeFile(thumb_path)) or safe(lambda: extract_custom_media_thumb(thumb_path, "video"))
@@ -953,8 +1305,8 @@ def _build_draft_layout(draft, text_size_px, max_w, color, max_lines=3):
 
 
 def measure_dialog_footer_height(width, cfg):
-    """Measure dynamic height of the native bottom input panel (expands smoothly up to 3 lines for long drafts)."""
-    is_float = getattr(cfg, "panel_style", "classic") == "floating"
+    """Measure fallback bottom input panel height (expands smoothly up to 3 lines for long drafts)."""
+    is_float = getattr(cfg, "panel_style", "auto") == "floating"
     base_h = dp(60) if is_float else dp(51)
     draft = str(getattr(cfg, "draft_text", "") or "").strip()
     if not draft:
@@ -981,7 +1333,7 @@ def measure_dialog_footer_height(width, cfg):
 
 
 def draw_dialog_footer(canvas, width, y_top, cfg, provider, ctx, backdrop_bmp=None, chrome=None):
-    """Draw authentic Telegram ChatActivityEnterView bottom input panel (classic frosted bar or modern floating glass pill)."""
+    """Fallback bottom input panel (classic frosted bar or modern floating glass pill) when live ChatActivityEnterView isn't available."""
     footer_h = measure_dialog_footer_height(width, cfg)
     bg_col = _theme_col("key_chat_messagePanelBackground", provider, Color.rgb(0x1E, 0x28, 0x33))
     text_col = _theme_col("key_chat_messagePanelText", provider, Color.WHITE)
@@ -993,10 +1345,9 @@ def draw_dialog_footer(canvas, width, y_top, cfg, provider, ctx, backdrop_bmp=No
     )
     div_col = _theme_col("key_divider", provider, alpha(text_col, 0.12))
     blur_on = _should_blur(cfg, chrome)
-    icons = chrome.get("icons", {}) if chrome else {}
     draft = str(getattr(cfg, "draft_text", "") or "").strip()
 
-    if getattr(cfg, "panel_style", "classic") == "floating":
+    if getattr(cfg, "panel_style", "auto") == "floating":
         margin = dp(8)
         btn_d = dp(46)
         pill_l = float(margin)
@@ -1007,7 +1358,6 @@ def draw_dialog_footer(canvas, width, y_top, cfg, provider, ctx, backdrop_bmp=No
         rad = float(dp(23))
         is_dark_panel = bool(safe(lambda: AndroidUtilities.isDarkColor(bg_col), True))
 
-        # Subtle elevation halo behind pill & circle
         sh_p = Paint(Paint.ANTI_ALIAS_FLAG)
         sh_p.setColor(jint(Color.argb(0x18 if is_dark_panel else 0x12, 0, 0, 0)))
         canvas.drawRoundRect(RectF(pill_l, pill_t + dp(1.5), pill_r, pill_b + dp(1.5)), rad, rad, sh_p)
@@ -1025,15 +1375,9 @@ def draw_dialog_footer(canvas, width, y_top, cfg, provider, ctx, backdrop_bmp=No
         canvas.drawPath(pill_path, stroke_p)
 
         cy_btn = pill_b - btn_d * 0.5
-        _draw_crisp_icon(
-            canvas, ctx, icon_res("input_smile", "msg_panel_smiles", "msg_sticker"),
-            pill_l + dp(23), cy_btn, dp(23), icon_col, live_drawable=icons.get("emoji"),
-        )
+        _draw_crisp_icon(canvas, ctx, icon_res("input_smile", "msg_panel_smiles", "msg_sticker"), pill_l + dp(23), cy_btn, dp(23), icon_col)
         if not draft:
-            _draw_crisp_icon(
-                canvas, ctx, icon_res("input_attach", "msg_input_attach2", "msg_photo_attach"),
-                pill_r - dp(23), cy_btn, dp(23), icon_col, live_drawable=icons.get("attach"),
-            )
+            _draw_crisp_icon(canvas, ctx, icon_res("input_attach", "msg_input_attach2", "msg_photo_attach"), pill_r - dp(23), cy_btn, dp(23), icon_col)
             text_right = int(pill_r - dp(46))
         else:
             text_right = int(pill_r - dp(16))
@@ -1060,7 +1404,6 @@ def draw_dialog_footer(canvas, width, y_top, cfg, provider, ctx, backdrop_bmp=No
             fm = tp.getFontMetrics()
             canvas.drawText(shown, float(text_left), float(cy_btn - (fm.ascent + fm.descent) * 0.5), tp)
 
-        # Right 46dp circular Mic / Send button
         bcx = float(width - margin - btn_d * 0.5)
         bcy = float(cy_btn)
         brad = float(btn_d * 0.5)
@@ -1069,10 +1412,7 @@ def draw_dialog_footer(canvas, width, y_top, cfg, provider, ctx, backdrop_bmp=No
             fab_p = Paint(Paint.ANTI_ALIAS_FLAG)
             fab_p.setColor(jint(send_col))
             canvas.drawCircle(bcx, bcy, brad, fab_p)
-            _draw_crisp_icon(
-                canvas, ctx, icon_res("ic_send", "msg_send"),
-                bcx + dp(1), bcy, dp(22), Color.WHITE, live_drawable=icons.get("send"),
-            )
+            _draw_crisp_icon(canvas, ctx, icon_res("ic_send", "msg_send"), bcx + dp(1), bcy, dp(22), Color.WHITE)
         else:
             cpath = Path()
             cpath.addCircle(bcx, bcy, brad, Path.Direction.CW)
@@ -1081,16 +1421,10 @@ def draw_dialog_footer(canvas, width, y_top, cfg, provider, ctx, backdrop_bmp=No
                 bg_col, blur_on=blur_on, clip_path=cpath, tint_alpha=(0.86 if is_dark_panel else 0.90),
             )
             canvas.drawPath(cpath, stroke_p)
-            _draw_crisp_icon(
-                canvas, ctx, icon_res("input_mic", "msg_voice_microphone", "msg_voice"),
-                bcx, bcy, dp(23), icon_col, live_drawable=icons.get("mic"),
-            )
+            _draw_crisp_icon(canvas, ctx, icon_res("input_mic", "msg_voice_microphone", "msg_voice"), bcx, bcy, dp(23), icon_col)
         return footer_h
 
-    # Classic Telegram/exteraGram edge-to-edge frosted ChatActivityEnterView
     _draw_frosted_backdrop(canvas, backdrop_bmp, 0, y_top, width, y_top + footer_h, bg_col, blur_on=blur_on)
-
-    # Subtle upward shadow above panel + top hairline
     up_sh_h = dp(2.5)
     up_sh = Paint()
     up_sh.setShader(LinearGradient(
@@ -1103,28 +1437,15 @@ def draw_dialog_footer(canvas, width, y_top, cfg, provider, ctx, backdrop_bmp=No
         div_p.setColor(jint(alpha(div_col, 0.72)))
         canvas.drawRect(0.0, float(y_top), float(width), float(y_top + max(1, dp(0.5))), div_p)
 
-    # Bottom-anchored icons (exact ChatActivityEnterView Gravity.BOTTOM alignment)
     cy = float(y_top + footer_h - dp(25.5))
-    _draw_crisp_icon(
-        canvas, ctx, icon_res("input_smile", "msg_panel_smiles", "msg_sticker"),
-        dp(24), cy, dp(24), icon_col, live_drawable=icons.get("emoji"),
-    )
+    _draw_crisp_icon(canvas, ctx, icon_res("input_smile", "msg_panel_smiles", "msg_sticker"), dp(24), cy, dp(24), icon_col)
 
     if draft:
-        _draw_crisp_icon(
-            canvas, ctx, icon_res("ic_send", "msg_send"),
-            width - dp(24), cy, dp(24), send_col, live_drawable=icons.get("send"),
-        )
+        _draw_crisp_icon(canvas, ctx, icon_res("ic_send", "msg_send"), width - dp(24), cy, dp(24), send_col)
         text_right = width - dp(54)
     else:
-        _draw_crisp_icon(
-            canvas, ctx, icon_res("input_attach", "msg_input_attach2", "msg_photo_attach"),
-            width - dp(70), cy, dp(24), icon_col, live_drawable=icons.get("attach"),
-        )
-        _draw_crisp_icon(
-            canvas, ctx, icon_res("input_mic", "msg_voice_microphone", "msg_voice"),
-            width - dp(24), cy, dp(24), icon_col, live_drawable=icons.get("mic"),
-        )
+        _draw_crisp_icon(canvas, ctx, icon_res("input_attach", "msg_input_attach2", "msg_photo_attach"), width - dp(70), cy, dp(24), icon_col)
+        _draw_crisp_icon(canvas, ctx, icon_res("input_mic", "msg_voice_microphone", "msg_voice"), width - dp(24), cy, dp(24), icon_col)
         text_right = width - dp(96)
 
     text_left = dp(52)

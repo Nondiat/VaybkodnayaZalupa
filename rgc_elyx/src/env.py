@@ -31,7 +31,7 @@ from android.graphics.drawable import BitmapDrawable, GradientDrawable
 from android.media import (MediaCodec, MediaCodecInfo, MediaCodecList, MediaExtractor, MediaFormat, MediaMetadataRetriever, MediaMuxer)
 from android.net import Uri
 from android.opengl import GLES20, GLUtils
-from android.os import Build, Bundle, SystemClock
+from android.os import Build, Bundle, Looper, SystemClock
 from android.provider import MediaStore
 from android.text import InputType, Layout, Spanned, StaticLayout, TextPaint, TextUtils
 from android.text.style import BackgroundColorSpan, ForegroundColorSpan, StrikethroughSpan, StyleSpan, TypefaceSpan, UnderlineSpan

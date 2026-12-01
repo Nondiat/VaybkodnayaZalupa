@@ -739,7 +739,7 @@ class CustomDialogBuilder:
         draft_prev = (cfg.draft_text or "").replace("\n", " ").strip()
         options = (
             ("text", f"Текст черновика: {(draft_prev or 'пусто')[:24]}", ("msg_edit",)),
-            ("panel", f"Стиль панели: {cfg.panel_label()} → {'Классика' if cfg.panel_style == 'floating' else 'Плавающая'}", ("msg_discussion", "msg_photos")),
+            ("panel", f"Панель ввода: {cfg.panel_label()}", ("msg_discussion", "msg_photos")),
             ("blur", f"Блюр шапки и панели: {cfg.blur_label()}", ("msg_photo_blur", "msg_edit")),
         )
         def chosen(act):
@@ -748,7 +748,7 @@ class CustomDialogBuilder:
                     cfg.draft_text = str(val or "").strip(); self.notify_changed()
                 self._prompt_input("Черновик в нижней панели", cfg.draft_text, "Пусто = «Сообщение» + скрепка и микрофон", on_d, multiline=True, allow_empty=True)
             elif act == "panel":
-                cfg.panel_style = "classic" if cfg.panel_style == "floating" else "floating"
+                cfg.panel_style = {"auto": "classic", "classic": "floating", "floating": "auto"}.get(cfg.panel_style, "auto")
                 self.notify_changed()
             elif act == "blur":
                 cycle = {"auto": "on", "on": "off", "off": "auto"}
